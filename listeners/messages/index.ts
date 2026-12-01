@@ -1,8 +1,11 @@
 import type { App } from '@slack/bolt';
+import { isSlackChange, relayChangesToXmpp } from './edits-to-xmpp.js';
 import { forgetChannelName, forgetSender, type RelayContext, relayToXmpp } from './relay-to-xmpp.js';
 
 const register = (app: App, context: RelayContext) => {
-  app.message(relayToXmpp(context));
+  const relayMessage = relayToXmpp(context);
+  const relayChange = relayChangesToXmpp(context);
+  app.message(async (args) => (isSlackChange(args.message) ? relayChange(args) : relayMessage(args)));
   app.event('user_change', async ({ event }) => {
     forgetSender(event.user.id);
   });

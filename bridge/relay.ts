@@ -1,5 +1,6 @@
 import type { Element } from '@xmpp/xml';
 import { SLACK_ACTION_SUBTYPE } from './actions.js';
+import { isRetraction, readCorrectedId, readMessageId, readOccupantId } from './edits.js';
 import { readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
@@ -40,6 +41,9 @@ export type RoomMessage = {
   body: string;
   mentions: XmppMention[];
   stanzaId?: string;
+  originId?: string;
+  occupantId?: string;
+  replaces?: string;
   oobUrl?: string;
   thread?: string;
   reply?: RoomReply;
@@ -106,7 +110,7 @@ export const readRoomMessage = (
   if (!roomNicks || roomNicks.has(nick)) {
     return null;
   }
-  if (stanza.getChild('delay', 'urn:xmpp:delay')) {
+  if (stanza.getChild('delay', 'urn:xmpp:delay') || isRetraction(stanza)) {
     return null;
   }
   const body = stanza.getChildText('body');
@@ -114,6 +118,9 @@ export const readRoomMessage = (
     return null;
   }
   const stanzaId = readStanzaId(stanza, room);
+  const originId = readMessageId(stanza);
+  const occupantId = readOccupantId(stanza);
+  const replaces = readCorrectedId(stanza);
   const oobUrl = readOobUrl(stanza);
   const thread = readThread(stanza);
   const reply = readReply(stanza, body);
@@ -123,6 +130,9 @@ export const readRoomMessage = (
     body,
     mentions: readMentions(stanza),
     ...(stanzaId ? { stanzaId } : {}),
+    ...(originId ? { originId } : {}),
+    ...(occupantId ? { occupantId } : {}),
+    ...(replaces ? { replaces } : {}),
     ...(oobUrl ? { oobUrl } : {}),
     ...(thread ? { thread } : {}),
     ...(reply ? { reply } : {}),

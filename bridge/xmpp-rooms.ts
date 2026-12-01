@@ -3,6 +3,7 @@ import type { Logger } from '@slack/bolt';
 import { component } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 import type { XmppConfig } from './config.js';
+import { type RoomRetraction, readRoomRetraction } from './edits.js';
 import { fileMessage } from './file-stanzas.js';
 import {
   type ArchiveFin,
@@ -71,11 +72,13 @@ export type XmppRooms = {
     body: string,
     mentions?: XmppMention[],
     extra?: Element[],
+    id?: string,
   ) => Promise<string | undefined>;
   sendFile: (room: string, from: string, url: string, extra?: Element[]) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
   react: (room: string, from: string, messageId: string, reactions: string[]) => Promise<void>;
   onReactions: (handler: (reactions: RoomReactions) => Promise<void>) => void;
+  onRetractions: (handler: (retraction: RoomRetraction) => Promise<void>) => void;
   queryArchive: (room: string, request: ArchiveRequest) => Promise<ArchivePage>;
   onReconnect: (listener: (rejoined: Promise<void>) => void) => void;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
@@ -109,6 +112,7 @@ export const connectXmppRooms = async (
   const photoHashes = new Map<string, string>();
   const occupantDetails = new RoomOccupants();
   let onRoomReactions: ((reactions: RoomReactions) => Promise<void>) | undefined;
+  let onRoomRetraction: ((retraction: RoomRetraction) => Promise<void>) | undefined;
   const archiveQueries = new Map<string, { room: string; messages: ArchivedRoomMessage[] }>();
   const reconnectListeners: ((rejoined: Promise<void>) => void)[] = [];
   let wasOnline = false;
@@ -249,6 +253,17 @@ export const connectXmppRooms = async (
       }
       return;
     }
+    const retraction = readRoomRetraction(stanza, ownNicks());
+    if (retraction) {
+      const stanzaId = readStanzaId(stanza, retraction.room);
+      if (stanzaId) {
+        onUnrelayed(retraction.room, stanzaId);
+      }
+      await onRoomRetraction?.(retraction).catch((error) =>
+        logger.error('Unable to relay an XMPP retraction to Slack', error),
+      );
+      return;
+    }
     if (isReactionsMessage(stanza)) {
       const room = bareJid(String(stanza.attrs.from ?? ''));
       const stanzaId = readStanzaId(stanza, room);
@@ -311,9 +326,8 @@ export const connectXmppRooms = async (
 
   await xmpp.start();
 
-  const sendTracked = (room: string, from: string, stanza: (id: string) => Element) =>
+  const sendTracked = (room: string, from: string, stanza: (id: string) => Element, id: string = randomUUID()) =>
     new Promise<string | undefined>((resolve, reject) => {
-      const id = randomUUID();
       const timer = setTimeout(() => {
         pendingReflections.delete(id);
         logger.warn(`XMPP room ${room} did not reflect a message from ${from}`);
@@ -384,12 +398,15 @@ export const connectXmppRooms = async (
       occupants.get(room)?.delete(jid);
       await xmpp.send(leavePresence(jid, room, nick));
     },
-    send: (room, from, body, mentions = [], extra = []) =>
-      sendTracked(room, from, (id) => groupchatMessage(from, room, body, mentions, id, extra)),
+    send: (room, from, body, mentions = [], extra = [], id = randomUUID()) =>
+      sendTracked(room, from, (tracked) => groupchatMessage(from, room, body, mentions, tracked, extra), id),
     sendFile: (room, from, url, extra = []) => sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra)),
     request: (iq) => xmpp.iqCaller.request(iq),
     react: async (room, from, messageId, reactions) => {
       await xmpp.send(reactionsMessage(from, room, messageId, reactions, randomUUID()));
+    },
+    onRetractions: (handler) => {
+      onRoomRetraction = handler;
     },
     onReactions: (handler) => {
       onRoomReactions = handler;

@@ -3,6 +3,8 @@ import { readFile, rename, writeFile } from 'node:fs/promises';
 export type RelayedMessage = {
   room: string;
   stanzaId: string;
+  originId?: string;
+  sender?: string;
   channel: string;
   ts: string;
   threadTs?: string;
@@ -20,6 +22,8 @@ export const MESSAGES_PER_ROOM = 2000;
 
 export const emptyMessageIdState = (): MessageIdState => ({ version: 1, rooms: {} });
 
+const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === 'string';
+
 const isStoredMessage = (value: unknown): value is StoredMessage => {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -29,7 +33,9 @@ const isStoredMessage = (value: unknown): value is StoredMessage => {
     typeof message.stanzaId === 'string' &&
     typeof message.channel === 'string' &&
     typeof message.ts === 'string' &&
-    (message.threadTs === undefined || typeof message.threadTs === 'string') &&
+    isOptionalString(message.originId) &&
+    isOptionalString(message.sender) &&
+    isOptionalString(message.threadTs) &&
     (message.laterPartsTs === undefined ||
       (Array.isArray(message.laterPartsTs) && message.laterPartsTs.every((ts) => typeof ts === 'string')))
   );
@@ -80,12 +86,16 @@ export const createMessageIdWriter = (path: string) => {
 };
 
 const slackKey = (channel: string, ts: string) => `${channel} ${ts}`;
-const roomKey = (room: string, stanzaId: string) => `${room} ${stanzaId}`;
+const roomKey = (room: string, id: string) => `${room} ${id}`;
 const everyTs = (message: RelayedMessage) => [message.ts, ...(message.laterPartsTs ?? [])];
+
+const sameMessage = (a: RelayedMessage, b: RelayedMessage) =>
+  a.room === b.room && a.stanzaId === b.stanzaId && a.channel === b.channel && a.ts === b.ts;
 
 export class MessageIds {
   private readonly bySlackKey = new Map<string, RelayedMessage>();
   private readonly byRoomKey = new Map<string, RelayedMessage>();
+  private readonly byOriginKey = new Map<string, RelayedMessage>();
 
   constructor(
     private readonly state: MessageIdState,
@@ -104,6 +114,7 @@ export class MessageIds {
     const replaced = [
       ...everyTs(message).map((ts) => this.bySlack(message.channel, ts)),
       this.byStanzaId(room, message.stanzaId),
+      message.originId ? this.byOriginId(room, message.originId) : undefined,
     ];
     for (const old of replaced) {
       if (old) {
@@ -128,24 +139,24 @@ export class MessageIds {
     return this.byRoomKey.get(roomKey(room, stanzaId));
   }
 
+  byOriginId(room: string, originId: string): RelayedMessage | undefined {
+    return this.byOriginKey.get(roomKey(room, originId));
+  }
+
   latestIn(room: string): RelayedMessage | undefined {
     const latest = this.state.rooms[room]?.at(-1);
     return latest && { room, ...latest };
   }
 
   private index(message: RelayedMessage) {
-    for (const ts of everyTs(message)) {
-      this.bySlackKey.set(slackKey(message.channel, ts), message);
+    for (const [index, key] of this.keysOf(message)) {
+      index.set(key, message);
     }
-    this.byRoomKey.set(roomKey(message.room, message.stanzaId), message);
   }
 
   private forget(message: RelayedMessage) {
     const messages = this.state.rooms[message.room];
-    const position = messages?.findIndex(
-      (stored) =>
-        stored.stanzaId === message.stanzaId && stored.channel === message.channel && stored.ts === message.ts,
-    );
+    const position = messages?.findIndex((stored) => sameMessage({ room: message.room, ...stored }, message));
     if (messages && position !== undefined && position !== -1) {
       messages.splice(position, 1);
     }
@@ -153,17 +164,24 @@ export class MessageIds {
   }
 
   private unindex(message: RelayedMessage) {
-    for (const ts of everyTs(message)) {
-      const bySlack = slackKey(message.channel, ts);
-      const slackEntry = this.bySlackKey.get(bySlack);
-      if (slackEntry?.room === message.room && slackEntry.stanzaId === message.stanzaId) {
-        this.bySlackKey.delete(bySlack);
+    for (const [index, key] of this.keysOf(message)) {
+      const entry = index.get(key);
+      if (entry && sameMessage(entry, message)) {
+        index.delete(key);
       }
     }
-    const byRoom = roomKey(message.room, message.stanzaId);
-    const roomEntry = this.byRoomKey.get(byRoom);
-    if (roomEntry?.channel === message.channel && roomEntry.ts === message.ts) {
-      this.byRoomKey.delete(byRoom);
-    }
+  }
+
+  private keysOf(message: RelayedMessage): [Map<string, RelayedMessage>, string][] {
+    return [
+      ...everyTs(message).map((ts): [Map<string, RelayedMessage>, string] => [
+        this.bySlackKey,
+        slackKey(message.channel, ts),
+      ]),
+      [this.byRoomKey, roomKey(message.room, message.stanzaId)],
+      ...(message.originId
+        ? [[this.byOriginKey, roomKey(message.room, message.originId)] as [Map<string, RelayedMessage>, string]]
+        : []),
+    ];
   }
 }

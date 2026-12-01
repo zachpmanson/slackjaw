@@ -10,6 +10,7 @@ import { UserGroups } from '../../bridge/user-groups.js';
 import { findOwnIdentity, relaySlackMessage, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
 
 const CHANNEL = 'C0BRIDGE';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const noFiles = { maxBytes: 1024, upload: async () => 'https://upload.example.org/file' };
 const noMentionContext = {
@@ -185,7 +186,10 @@ describe('relayToXmpp', () => {
   it('records the Slack message with the ID the room gave it', async () => {
     const recorded: RelayedMessage[] = [];
     await relay({ user: 'U1', text: 'hi', ts: '1700000000.000200' }, fakeClient(), 'room-1', recorded);
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 'room-1', channel: CHANNEL, ts: '1700000000.000200' }]);
+    assert.deepEqual(recorded, [
+      { room: ROOM, stanzaId: 'room-1', originId: recorded[0]?.originId, channel: CHANNEL, ts: '1700000000.000200' },
+    ]);
+    assert.match(recorded[0]?.originId ?? '', UUID);
   });
 
   it('records the thread of a reply also sent to the channel', async () => {
@@ -409,7 +413,16 @@ describe('relayToXmpp threads', () => {
   it('records the Slack message with the ID the room gave it', async () => {
     const { recorded, send } = relayThreaded('room-1');
     await send({ channel: 'C1', user: 'U1', text: 'hi', ts: '1700000000.000200' });
-    assert.deepEqual(recorded, [{ room: THREAD_ROOM, stanzaId: 'room-1', channel: 'C1', ts: '1700000000.000200' }]);
+    assert.deepEqual(recorded, [
+      {
+        room: THREAD_ROOM,
+        stanzaId: 'room-1',
+        originId: recorded[0]?.originId,
+        channel: 'C1',
+        ts: '1700000000.000200',
+      },
+    ]);
+    assert.match(recorded[0]?.originId ?? '', UUID);
   });
 
   it('records the thread of a reply also sent to the channel', async () => {

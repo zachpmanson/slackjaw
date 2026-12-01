@@ -24,6 +24,9 @@
 - `bridge/threads.ts`: threads and replies in both directions.
 - `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
 - `listeners/reactions/`: Slack reaction events to XMPP, and XMPP reactions to Slack.
+- `bridge/edits.ts`: XEP-0308 correction and XEP-0424/XEP-0425 retraction stanzas, and who sent a room message.
+- `listeners/messages/edits-to-xmpp.ts`: Slack edits and deletes to XMPP corrections and retractions.
+- `bridge/retractions-to-slack.ts`: XMPP retractions and moderation to `chat.delete`. Corrections are in `bridge/relay-to-slack.ts`.
 - `bridge/catch-up.ts` and `bridge/positions.ts`: catching up after downtime, and the last message handled per bridge.
 - `bridge/mam-stanzas.ts` and `bridge/slack-history.ts`: reading the room archive and the Slack history.
 - `bridge/relay-to-slack.ts`: posting room messages to Slack.
@@ -43,7 +46,6 @@
 
 ## Not done yet
 
-- Edits and deletes are not relayed.
-- Catching up reads replies only in threads whose root is in the history it reads, and does not catch up edits, deletes or reactions.
+- Catching up reads replies only in threads whose root is in the history it reads. It does not catch up reactions, Slack edits and deletes, or room retractions.
 - Direct messages from XMPP show the app icon, not the sender's avatar.
 - Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

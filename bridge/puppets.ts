@@ -90,8 +90,9 @@ export class Puppets {
     body: string,
     mentions: XmppMention[] = [],
     extra: Element[] = [],
+    id?: string,
   ): Promise<string | undefined> {
-    return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions, extra));
+    return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions, extra, id));
   }
 
   shareFile(room: string, sender: SlackSender, url: string, extra: Element[] = []): Promise<string | undefined> {
