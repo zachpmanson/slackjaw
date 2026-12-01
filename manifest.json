@@ -6,7 +6,7 @@
   "display_information": {
     "name": "slackjaw",
     "description": "Bridges every Slack channel it can see to its own XMPP room",
-    "background_color": "#1d3b45"
+    "background_color": "#ffffff"
   },
   "features": {
     "bot_user": {
