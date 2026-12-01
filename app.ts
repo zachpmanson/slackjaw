@@ -21,6 +21,7 @@ import { createStateWriter, loadState } from './bridge/state-store.js';
 import { rootInSlack, ThreadRoots } from './bridge/threads.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
+import commandListeners from './listeners/commands/index.js';
 import directMessageListeners from './listeners/direct-messages/index.js';
 import registerListeners from './listeners/index.js';
 import {
@@ -80,19 +81,20 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       urlHosts: config.files.urlHosts,
       maxBytes: config.files.maxBytes,
     };
+    const openDm = async (userId: string) => {
+      const { channel } = await app.client.conversations.open({ users: userId });
+      if (!channel?.id) {
+        throw new Error(`Slack opened no direct message with ${userId}`);
+      }
+      return channel.id;
+    };
     const directMessages = new DirectMessages({
       domain: config.xmpp.domain,
       allowedDomains: config.directMessages.allowedDomains,
       people,
       partners: await DirectPartners.load(config.directMessages.stateFile, app.logger),
       slack: {
-        openDm: async (userId) => {
-          const { channel } = await app.client.conversations.open({ users: userId });
-          if (!channel?.id) {
-            throw new Error(`Slack opened no direct message with ${userId}`);
-          }
-          return channel.id;
-        },
+        openDm,
         post: async (channel, text, username) => {
           await app.client.chat.postMessage({ channel, text, username });
         },
@@ -132,6 +134,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       own,
       mentions: {
         peopleIn: (room) => rooms.peopleIn(room),
+        peopleByNickIn: (room) => rooms.peopleByNickIn(room),
         userGroups,
         dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
       },
@@ -186,6 +189,13 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       componentDomain: config.xmpp.domain,
       allowedDomains: config.directMessages.allowedDomains,
       own,
+      dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+    });
+    commandListeners.register(app, config.addressCommands, {
+      relay: relayContext,
+      directMessages,
+      openDm,
+      allowedDomains: config.directMessages.allowedDomains,
       dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
     });
     await app.start();

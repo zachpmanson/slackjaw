@@ -26,12 +26,14 @@ import {
   threadOf,
   withReply,
 } from '../../bridge/threads.js';
+import { markTypedNicks } from '../../bridge/typed-nicks.js';
 import type { UserGroups } from '../../bridge/user-groups.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
 
 export type MentionContext = {
   peopleIn: (room: string) => string[];
+  peopleByNickIn?: (room: string) => ReadonlyMap<string, string>;
   userGroups: UserGroups;
   dates: DateSettings;
 };
@@ -209,7 +211,9 @@ const relayText = async (
   roots: ThreadRoots,
   delayed: Element[],
 ): Promise<string | undefined> => {
-  const ids = slackMentionIds(text);
+  const occupants = mentionContext.peopleByNickIn?.(room) ?? new Map<string, string>();
+  const marked = markTypedNicks(text, occupants.keys());
+  const ids = slackMentionIds(marked);
   const users = new Map<string, MentionedUser>();
   for (const userId of ids.users) {
     const mentioned = await settled(findSender(client, userId));
@@ -235,7 +239,14 @@ const relayText = async (
     }
   }
   const everyone = ids.broadcast ? mentionContext.peopleIn(room) : [];
-  const converted = slackToXmpp(text, { users, channels, everyone, groups, dates: mentionContext.dates });
+  const converted = slackToXmpp(marked, {
+    users,
+    channels,
+    everyone,
+    groups,
+    occupants,
+    dates: mentionContext.dates,
+  });
   const { body, mentions, extra } = await threaded(converted, slackMessage, room, {
     client,
     puppets,

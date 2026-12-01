@@ -1,6 +1,7 @@
 import { slackToXmppStyling, xmppToSlackMrkdwn } from './formatting.js';
 import { decodeSlackEntities } from './relay.js';
 import { type DateSettings, formatSlackDate } from './slack-dates.js';
+import { readOccupantNick } from './typed-nicks.js';
 
 export type XmppMention = {
   begin: number;
@@ -23,6 +24,7 @@ export type SlackNames = {
   channels: ReadonlyMap<string, string>;
   everyone?: readonly string[];
   groups?: ReadonlyMap<string, MentionedGroup>;
+  occupants?: ReadonlyMap<string, string>;
   dates?: DateSettings;
 };
 
@@ -82,6 +84,11 @@ const renderSlackCommand = (command: string, label: string | undefined, names: S
   if (command.startsWith(SUBTEAM)) {
     const group = names.groups?.get(command.slice(SUBTEAM.length));
     return { text: label ?? (group ? `@${group.handle}` : '@group'), target: `!${command}`, jids: group?.jids };
+  }
+  const occupantNick = readOccupantNick(command);
+  if (occupantNick !== undefined) {
+    const jid = names.occupants?.get(occupantNick);
+    return { text: label ?? `@${occupantNick}`, target: `!${command}`, jids: jid ? [jid] : undefined };
   }
   if (command.startsWith('date^')) {
     return { text: renderSlackDate(command, label, names.dates) };
