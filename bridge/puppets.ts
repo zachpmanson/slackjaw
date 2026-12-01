@@ -6,9 +6,12 @@ export type SlackSender = {
   userId: string;
   username?: string;
   displayName?: string;
+  avatarUrl?: string;
 };
 
 export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send'>;
+
+export type PhotoHashes = (sender: SlackSender) => Promise<string | undefined>;
 
 export type SlackUsersInRoom = {
   byNick: ReadonlyMap<string, string>;
@@ -25,15 +28,19 @@ export const puppetLocalpart = ({ userId, username }: SlackSender): string => {
 export const puppetNick = ({ userId, username, displayName }: SlackSender): string =>
   displayName?.trim() || username?.trim() || userId;
 
+const bare = (jid: string): string => jid.split('/')[0].toLowerCase();
+
 export class Puppets {
-  private readonly nicks = new Map<string, string>();
+  private readonly entered = new Map<string, { nick: string; photoHash?: string }>();
   private readonly queues = new Map<string, Promise<void>>();
   private readonly userIds = new Map<string, string>();
+  private readonly photoHashes = new Map<string, string>();
 
   constructor(
     private readonly rooms: PuppetRooms,
     private readonly domain: string,
     private readonly logger: BridgeLogger,
+    private readonly photoHashFor: PhotoHashes = async () => undefined,
   ) {}
 
   jidFor(sender: SlackSender): string {
@@ -44,10 +51,14 @@ export class Puppets {
     return this.rooms.occupantsIn(room).get(this.jidFor(sender)) ?? puppetNick(sender);
   }
 
+  slackUserFor(jid: string): string | undefined {
+    return this.userIds.get(bare(jid));
+  }
+
   slackUsersIn(room: string): SlackUsersInRoom {
     const byNick = new Map<string, string>();
     for (const [jid, nick] of this.rooms.occupantsIn(room)) {
-      const userId = this.userIds.get(jid.split('/')[0]);
+      const userId = this.userIds.get(bare(jid));
       if (userId) {
         byNick.set(nick, userId);
       }
@@ -57,13 +68,37 @@ export class Puppets {
 
   speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<void> {
     const jid = this.jidFor(sender);
-    this.userIds.set(jid.split('/')[0], sender.userId);
-    const key = `${room} ${jid}`;
-    const previous = this.queues.get(key) ?? Promise.resolve();
-    const task = async () => {
+    this.userIds.set(bare(jid), sender.userId);
+    const spoken = this.enqueue(room, jid, async () => {
       await this.enter(room, jid, puppetNick(sender));
       await this.rooms.send(room, jid, body, mentions);
-    };
+    });
+    this.refreshPhoto(jid, sender);
+    return spoken;
+  }
+
+  private refreshPhoto(jid: string, sender: SlackSender) {
+    this.photoHashFor(sender)
+      .then((photoHash) => {
+        if (!photoHash || this.photoHashes.get(bare(jid)) === photoHash) {
+          return;
+        }
+        this.photoHashes.set(bare(jid), photoHash);
+        for (const [key, { nick }] of this.entered) {
+          const [room, enteredJid] = key.split(' ');
+          if (enteredJid === jid && this.rooms.isPresent(room, jid)) {
+            this.enqueue(room, jid, () => this.enter(room, jid, nick)).catch((error) =>
+              this.logger.warn(`Unable to update the avatar of ${jid} in ${room}`, error),
+            );
+          }
+        }
+      })
+      .catch((error) => this.logger.warn(`Unable to find the avatar of ${jid}`, error));
+  }
+
+  private enqueue(room: string, jid: string, task: () => Promise<void>): Promise<void> {
+    const key = `${room} ${jid}`;
+    const previous = this.queues.get(key) ?? Promise.resolve();
     const next = previous.then(task, task);
     const settled = next.catch(() => undefined);
     this.queues.set(key, settled);
@@ -77,20 +112,23 @@ export class Puppets {
 
   private async enter(room: string, jid: string, nick: string): Promise<void> {
     const key = `${room} ${jid}`;
-    if (this.rooms.isPresent(room, jid) && this.nicks.get(key) === nick) {
+    const photoHash = this.photoHashes.get(bare(jid));
+    const entered = this.entered.get(key);
+    const present = this.rooms.isPresent(room, jid);
+    if (present && entered?.nick === nick && entered.photoHash === photoHash) {
       return;
     }
-    if (!this.rooms.isPresent(room, jid)) {
+    if (!present) {
       try {
-        await this.rooms.grant(room, jid.split('/')[0], 'member');
+        await this.rooms.grant(room, bare(jid), 'member');
       } catch (error) {
         this.logger.warn(`Unable to make ${jid} a member of ${room}`, error);
       }
     }
-    const outcome = await this.rooms.joinAs(room, jid, nick);
+    const outcome = await this.rooms.joinAs(room, jid, nick, photoHash);
     if (outcome === 'refused') {
       throw new Error(`XMPP room ${room} refused ${jid}`);
     }
-    this.nicks.set(key, nick);
+    this.entered.set(key, { nick, photoHash });
   }
 }

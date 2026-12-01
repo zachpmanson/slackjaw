@@ -66,6 +66,13 @@ The bridge never changes the characters of a message: mostly bots read these roo
 
 XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
 
+## Avatars
+
+- In XMPP, each Slack person's avatar is their Slack profile picture. The bridge answers vCard requests ([XEP-0054](https://xmpp.org/extensions/xep-0054.html)) for their address with their display name and picture, and announces the picture's hash in their room presence ([XEP-0153](https://xmpp.org/extensions/xep-0153.html)), so clients know to fetch it.
+- The bridge knows a person once they have spoken since it started. Until then, their vCard is empty.
+- A vCard request to a person's room nick reaches the bridge too: ejabberd sends it on to their address, whatever the room's "allow queries to users" setting.
+- In Slack, messages from XMPP show the app icon.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -85,7 +92,7 @@ The bridges are saved in a JSON state file, keyed by Slack channel ID. If the fi
 
 ## Setup
 
-1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app.
+1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
 2. On the XMPP server, add a component listener for the bridge's domain with a shared secret, and let that domain create rooms on the MUC service. For ejabberd:
 
    ```yaml
@@ -138,12 +145,14 @@ nix build      # the package, as naboo runs it
 - `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, stop bridges for channels it left.
 - `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP component connection, room joins and room setup.
 - `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
+- `bridge/avatars.ts` and `bridge/vcard-stanzas.ts`: Slack profile pictures as XMPP avatars.
 - `bridge/state-store.ts`: the state file.
 - `bridge/relay.ts`: which messages to relay.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
+- `assets/icon.png`: the Slack app icon.
 
 ## Not done yet
 

@@ -30,8 +30,8 @@ class FakeRooms implements PuppetRooms {
     this.calls.push(`grant ${affiliation} ${jid}`);
   }
 
-  async joinAs(room: string, jid: string, nick: string): Promise<JoinOutcome> {
-    this.calls.push(`join ${jid} as ${nick}`);
+  async joinAs(room: string, jid: string, nick: string, photoHash?: string): Promise<JoinOutcome> {
+    this.calls.push(`join ${jid} as ${nick}${photoHash ? ` with photo ${photoHash}` : ''}`);
     await Promise.resolve();
     if (this.refuse) {
       return 'refused';
@@ -139,5 +139,65 @@ describe('Puppets', () => {
     assert.equal(users.byJid.get(`alice@${DOMAIN}`), 'U2');
     assert.equal(puppets.nickIn(ROOM, alice), 'Alice_');
     assert.equal(puppets.nickIn('other@muc.slack.example.org', alice), 'Alice');
+  });
+
+  it('knows which Slack person is behind a puppet address', async () => {
+    const puppets = new Puppets(new FakeRooms(), DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    assert.equal(puppets.slackUserFor(`zach@${DOMAIN}`), 'U1');
+    assert.equal(puppets.slackUserFor(`Zach@${DOMAIN}/slackjaw`), 'U1');
+    assert.equal(puppets.slackUserFor(`alice@${DOMAIN}`), undefined);
+  });
+});
+
+describe('Puppets avatars', () => {
+  const zach = { userId: 'U1', username: 'zach', displayName: 'Zach' };
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+  it('updates the presence once the avatar is known, then joins with it', async () => {
+    const rooms = new FakeRooms();
+    let release: (hash: string) => void = () => {};
+    const hash = new Promise<string>((resolve) => {
+      release = resolve;
+    });
+    const puppets = new Puppets(rooms, DOMAIN, silent, () => hash);
+    await puppets.speak(ROOM, zach, 'hi');
+    release('abc');
+    await settle();
+    await puppets.speak('other@muc.slack.example.org', zach, 'elsewhere');
+    await puppets.speak(ROOM, zach, 'again');
+    assert.deepEqual(
+      rooms.calls.filter((call) => call.startsWith('join')),
+      [
+        `join zach@${DOMAIN}/slackjaw as Zach`,
+        `join zach@${DOMAIN}/slackjaw as Zach with photo abc`,
+        `join zach@${DOMAIN}/slackjaw as Zach with photo abc`,
+      ],
+    );
+  });
+
+  it('updates the presence in every room the puppet is in when the picture changes', async () => {
+    const rooms = new FakeRooms();
+    let current = 'abc';
+    const puppets = new Puppets(rooms, DOMAIN, silent, async () => current);
+    await puppets.speak(ROOM, zach, 'hi');
+    await puppets.speak('other@muc.slack.example.org', zach, 'hi');
+    await settle();
+    rooms.calls.length = 0;
+    current = 'def';
+    await puppets.speak(ROOM, zach, 'new picture');
+    await settle();
+    await settle();
+    assert.equal(rooms.calls.filter((call) => call.endsWith('with photo def')).length, 2);
+  });
+
+  it('keeps relaying when the avatar lookup fails', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent, async () => {
+      throw new Error('Slack is down');
+    });
+    await puppets.speak(ROOM, zach, 'hi');
+    await settle();
+    assert.ok(rooms.calls.includes(`send zach@${DOMAIN}/slackjaw: hi`));
   });
 });

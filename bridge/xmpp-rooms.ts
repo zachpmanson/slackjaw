@@ -18,12 +18,13 @@ import {
   readJoinPresence,
 } from './muc-stanzas.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
+import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
 export type JoinOutcome = 'joined' | 'created' | 'refused';
 
 export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
-  joinAs: (room: string, jid: string, nick: string) => Promise<JoinOutcome>;
+  joinAs: (room: string, jid: string, nick: string, photoHash?: string) => Promise<JoinOutcome>;
   isPresent: (room: string, jid: string) => boolean;
   occupantsIn: (room: string) => ReadonlyMap<string, string>;
   configure: (room: string, values: Record<string, string>) => Promise<void>;
@@ -32,6 +33,7 @@ export type XmppRooms = {
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
   send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<void>;
+  answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   stop: () => Promise<void>;
 };
 
@@ -47,6 +49,7 @@ export const connectXmppRooms = async (
   const bridgeJid = `${config.domain}/slackjaw`;
   const occupants = new Map<string, Map<string, string>>();
   const pendingJoins = new Map<string, (result: JoinResult) => void>();
+  const photoHashes = new Map<string, string>();
   let wasOnline = false;
 
   const occupantsOf = (room: string) => {
@@ -61,7 +64,7 @@ export const connectXmppRooms = async (
   const ownNicks = () =>
     new Map([...occupants].map(([room, roomOccupants]) => [room, new Set(roomOccupants.values())]));
 
-  const requestJoin = (room: string, jid: string, nick: string) =>
+  const requestJoin = (room: string, jid: string, nick: string, photoHash?: string) =>
     new Promise<JoinResult>((resolve, reject) => {
       const key = `${room} ${jid}`;
       const timer = setTimeout(() => {
@@ -73,17 +76,20 @@ export const connectXmppRooms = async (
         pendingJoins.delete(key);
         resolve(result);
       });
-      xmpp.send(joinPresence(jid, room, nick)).catch((error) => {
+      xmpp.send(joinPresence(jid, room, nick, photoHash)).catch((error) => {
         clearTimeout(timer);
         pendingJoins.delete(key);
         reject(error);
       });
     });
 
-  const joinAs = async (room: string, jid: string, wantedNick: string): Promise<JoinOutcome> => {
+  const joinAs = async (room: string, jid: string, wantedNick: string, photoHash?: string): Promise<JoinOutcome> => {
+    if (photoHash) {
+      photoHashes.set(jid, photoHash);
+    }
     let nick = wantedNick;
     for (let attempt = 0; attempt < NICK_ATTEMPTS; attempt++) {
-      const result = await requestJoin(room, jid, nick);
+      const result = await requestJoin(room, jid, nick, photoHashes.get(jid));
       if (result.kind === 'conflict') {
         nick = `${nick}_`;
         continue;
@@ -174,6 +180,17 @@ export const connectXmppRooms = async (
     },
     send: async (room, from, body, mentions = []) => {
       await xmpp.send(groupchatMessage(from, room, body, mentions));
+    },
+    answerVcards: (profileOf) => {
+      xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {
+        const to = String(context.stanza.attrs.to ?? '');
+        try {
+          return vcard(await profileOf(to));
+        } catch (error) {
+          logger.warn(`Unable to build the vCard of ${to}`, error);
+          return vcard();
+        }
+      });
     },
     stop: async () => {
       await xmpp.stop();

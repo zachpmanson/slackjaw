@@ -1,5 +1,6 @@
 import { App, LogLevel } from '@slack/bolt';
 import 'dotenv/config';
+import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
 import { xmppToSlack } from './bridge/mentions.js';
@@ -9,6 +10,7 @@ import { slackDirectory } from './bridge/slack-directory.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import registerListeners from './listeners/index.js';
+import { findSender } from './listeners/messages/relay-to-xmpp.js';
 
 const config = readBridgeConfig();
 
@@ -39,7 +41,20 @@ const app = new App({
       roomOwners: config.xmpp.roomOwners,
       logger: app.logger,
     });
-    const puppets = new Puppets(rooms, config.xmpp.domain, app.logger);
+    const avatars = new Avatars(fetchImage, app.logger);
+    const puppets = new Puppets(
+      rooms,
+      config.xmpp.domain,
+      app.logger,
+      async (sender) => (await avatars.of(sender))?.hash,
+    );
+    rooms.answerVcards((jid) =>
+      puppetProfile(jid, {
+        slackUserFor: (puppet) => puppets.slackUserFor(puppet),
+        findSender: (userId) => findSender(app.client, userId),
+        avatars,
+      }),
+    );
     if (config.legacyBridge) {
       await bridges.adoptLegacy(config.legacyBridge);
     }

@@ -1,4 +1,5 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
+import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { Bridges } from '../../bridge/bridges.js';
 import { type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
@@ -9,7 +10,7 @@ type SlackClient = AllMiddlewareArgs['client'];
 const senders = new Map<string, SlackSender>();
 const channelNames = new Map<string, string>();
 
-const findSender = async (client: SlackClient, userId: string): Promise<SlackSender> => {
+export const findSender = async (client: SlackClient, userId: string): Promise<SlackSender> => {
   const known = senders.get(userId);
   if (known) {
     return known;
@@ -19,6 +20,7 @@ const findSender = async (client: SlackClient, userId: string): Promise<SlackSen
     userId,
     username: user?.name,
     displayName: user?.profile?.display_name || user?.real_name,
+    avatarUrl: slackAvatarUrl(user?.profile),
   };
   senders.set(userId, sender);
   return sender;

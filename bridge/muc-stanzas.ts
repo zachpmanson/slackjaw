@@ -1,6 +1,7 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 import type { XmppMention } from './mentions.js';
+import { avatarUpdate } from './vcard-stanzas.js';
 
 const MUC = 'http://jabber.org/protocol/muc';
 const MUC_USER = `${MUC}#user`;
@@ -19,8 +20,13 @@ export type JoinResult =
 
 export const bareJid = (jid: string): string => jid.split('/')[0].toLowerCase();
 
-export const joinPresence = (from: string, room: string, nick: string): Element =>
-  xml('presence', { from, to: `${room}/${nick}` }, xml('x', { xmlns: MUC }, xml('history', { maxstanzas: '0' })));
+export const joinPresence = (from: string, room: string, nick: string, photoHash?: string): Element =>
+  xml(
+    'presence',
+    { from, to: `${room}/${nick}` },
+    xml('x', { xmlns: MUC }, xml('history', { maxstanzas: '0' })),
+    ...(photoHash ? [avatarUpdate(photoHash)] : []),
+  );
 
 export const leavePresence = (from: string, room: string, nick: string): Element =>
   xml('presence', { from, to: `${room}/${nick}`, type: 'unavailable' });
