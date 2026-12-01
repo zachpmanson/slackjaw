@@ -22,6 +22,7 @@ import {
   readJoinPresence,
 } from './muc-stanzas.js';
 import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './occupants.js';
+import { isReactionsMessage, type RoomReactions, reactionsMessage, readRoomReactions } from './reactions.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
 import { readReflection } from './stanza-ids.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
@@ -50,6 +51,8 @@ export type XmppRooms = {
   ) => Promise<string | undefined>;
   sendFile: (room: string, from: string, url: string, extra?: Element[]) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
+  react: (room: string, from: string, messageId: string, reactions: string[]) => Promise<void>;
+  onReactions: (handler: (reactions: RoomReactions) => Promise<void>) => void;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   answerDirectMessages: (handler: (stanza: Element) => Promise<void>) => void;
   sendStanza: (stanza: Element) => Promise<void>;
@@ -72,6 +75,7 @@ export const connectXmppRooms = async (
   const pendingReflections = new Map<string, { room: string; from: string; settle: (stanzaId?: string) => void }>();
   const photoHashes = new Map<string, string>();
   const occupantDetails = new RoomOccupants();
+  let onRoomReactions: ((reactions: RoomReactions) => Promise<void>) | undefined;
   let wasOnline = false;
   let onDirectMessage: ((stanza: Element) => Promise<void>) | undefined;
 
@@ -173,6 +177,17 @@ export const connectXmppRooms = async (
       }
       return;
     }
+    if (isReactionsMessage(stanza)) {
+      const reactions = readRoomReactions(stanza, ownNicks());
+      try {
+        if (reactions && onRoomReactions) {
+          await onRoomReactions(reactions);
+        }
+      } catch (error) {
+        logger.error('Unable to relay XMPP reactions to Slack', error);
+      }
+      return;
+    }
     const message = readRoomMessage(stanza, ownNicks());
     if (!message) {
       return;
@@ -261,6 +276,12 @@ export const connectXmppRooms = async (
       sendTracked(room, from, (id) => groupchatMessage(from, room, body, mentions, id, extra)),
     sendFile: (room, from, url, extra = []) => sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra)),
     request: (iq) => xmpp.iqCaller.request(iq),
+    react: async (room, from, messageId, reactions) => {
+      await xmpp.send(reactionsMessage(from, room, messageId, reactions, randomUUID()));
+    },
+    onReactions: (handler) => {
+      onRoomReactions = handler;
+    },
     answerVcards: (profileOf) => {
       xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {
         const to = String(context.stanza.attrs.to ?? '');

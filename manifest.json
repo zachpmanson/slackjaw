@@ -34,6 +34,8 @@
         "im:history",
         "im:read",
         "im:write",
+        "reactions:read",
+        "reactions:write",
         "usergroups:read",
         "users:read"
       ]
@@ -58,7 +60,9 @@
         "group_left",
         "channel_deleted",
         "group_deleted",
-        "user_change"
+        "user_change",
+        "reaction_added",
+        "reaction_removed"
       ]
     },
     "interactivity": {

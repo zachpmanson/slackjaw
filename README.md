@@ -7,6 +7,7 @@ Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC
 - XMPP to Slack: each live message in a bridged room goes to its channel, posted under the sender's nick.
 - Direct messages: an XMPP chat message to a Slack person's address reaches them as a Slack DM from slackjaw, and their reply goes back from their address. See [Direct messages](#direct-messages).
 - Slack thread replies stay in their thread on both sides. See [Threads](#threads).
+- Reactions: each side's emoji reactions show on the other, on messages the bridge relayed. See [Reactions](#reactions).
 - The bridge skips its own messages on both sides, Slack edits and deletes, and the room history that XMPP replays on join.
 
 Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/component`](https://github.com/xmppjs/xmpp.js).
@@ -203,6 +204,17 @@ XMPP to Slack:
 - Anything else goes to the channel. A reply to a message the bridge doesn't know keeps its quote, so its context isn't lost.
 - The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, reply to it with XEP-0461.
 
+## Reactions
+
+Reactions go both ways as [XEP-0444](https://xmpp.org/extensions/xep-0444.html) reactions, on messages the bridge has an ID pair for (see [Message IDs](#message-ids)). Reactions on any other message stay on their side.
+
+- Slack to XMPP: when a Slack person adds or removes a reaction, their puppet sends their whole current set of reactions on that message, read back with `reactions.get`. The room message is named by its room `<stanza-id>`, as XEP-0444 asks for in group chats.
+- Slack emoji become Unicode emoji, skin tones included. Custom Slack emoji have no Unicode form, and XEP-0444 reactions must be emoji, so they are left out of the set. A set of only custom emoji is sent as an empty set.
+- XMPP to Slack: the bot adds and removes Slack reactions as each XMPP sender changes their set. Slack shows them all as the bot's, so an emoji several XMPP senders chose shows once, and the bot only removes it when none of them still has it. Senders are told apart by the room's occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)), else their real JID, else their nick.
+- Emoji with no Slack name, and anything that is not one emoji, are skipped and logged.
+- Reactions in room history are skipped, as are reactions to a message's own `id` instead of its room ID.
+- The bridge keeps each XMPP sender's set in memory for the last 5,000 messages reacted to. After a restart, a sender who only takes back a reaction they gave earlier leaves the bot's reaction on Slack.
+
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
@@ -288,6 +300,8 @@ nix build      # the package, as naboo runs it
 - `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages, their stanzas, and who each Slack person last talked to.
 - `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
 - `bridge/threads.ts`: threads and replies in both directions.
+- `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
+- `listeners/reactions/`: Slack reaction events to XMPP, and XMPP reactions to Slack.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
@@ -297,7 +311,7 @@ nix build      # the package, as naboo runs it
 
 ## Not done yet
 
-- Edits, deletes and reactions are not relayed.
+- Edits and deletes are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.
 - Direct messages from XMPP show the app icon, not the sender's avatar.
 - Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

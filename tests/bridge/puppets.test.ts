@@ -55,6 +55,10 @@ class FakeRooms implements PuppetRooms {
     this.calls.push(`file ${from}: ${url}`);
     return `stanza-${this.calls.length}`;
   }
+
+  async react(_room: string, from: string, messageId: string, reactions: string[]) {
+    this.calls.push(`react ${from} to ${messageId}: ${reactions.join(' ')}`);
+  }
 }
 
 describe('puppet names', () => {
@@ -203,6 +207,19 @@ describe('Puppets', () => {
     await puppets.speak(ROOM, { userId: 'U2', username: 'alice' }, 'hello');
     await puppets.speak('other@muc.slack.example.org', { userId: 'U3', username: 'bob' }, 'hey');
     assert.deepEqual(puppets.addressesOfSlackUsersIn(ROOM, ['U2', 'U3', 'U9']), [`alice@${DOMAIN}`]);
+  });
+
+  it('joins a sender before they react, in order with what they say', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await Promise.all([puppets.react(ROOM, zach, 'room-1', ['🎉']), puppets.speak(ROOM, zach, 'hi')]);
+    assert.deepEqual(rooms.calls, [
+      `grant member zach@${DOMAIN}`,
+      `join zach@${DOMAIN}/slackjaw as Zach`,
+      `react zach@${DOMAIN}/slackjaw to room-1: 🎉`,
+      `send zach@${DOMAIN}/slackjaw: hi`,
+    ]);
+    assert.equal(puppets.slackUserFor(`zach@${DOMAIN}`), 'U1');
   });
 
   it('knows which Slack person is behind a puppet address', async () => {

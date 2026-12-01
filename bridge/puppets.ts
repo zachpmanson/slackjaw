@@ -13,7 +13,7 @@ export type SlackSender = {
 
 export type PuppetRooms = Pick<
   XmppRooms,
-  'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send' | 'sendFile' | 'leaveAs'
+  'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send' | 'sendFile' | 'leaveAs' | 'react'
 >;
 
 export type PhotoHashes = (sender: SlackSender) => Promise<string | undefined>;
@@ -123,6 +123,13 @@ export class Puppets {
       this.entered.delete(`${room} ${jid}`);
       await this.rooms.leaveAs(room, jid);
       await this.rooms.grant(room, bare(jid), 'none');
+    });
+  }
+
+  async react(room: string, sender: SlackSender, messageId: string, reactions: string[]): Promise<void> {
+    await this.sendAs(room, sender, async (jid) => {
+      await this.rooms.react(room, jid, messageId, reactions);
+      return undefined;
     });
   }
 
