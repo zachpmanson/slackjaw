@@ -12,20 +12,20 @@
     "lint:fix": "biome check --write .",
     "test": "pnpm build && pnpm lint && node --import tsx --test"
   },
-  "author": "Slack Technologies, LLC",
+  "author": "Zach Manson",
   "license": "MIT",
   "keywords": [
     "slack",
-    "bolt",
-    "slackapi",
-    "typescript"
+    "xmpp",
+    "bridge",
+    "jabber"
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/slack-samples/bolt-ts-starter-template.git"
+    "url": "https://github.com/zachpmanson/slackjaw.git"
   },
   "bugs": {
-    "url": "https://github.com/slack-samples/bolt-ts-starter-template/issues"
+    "url": "https://github.com/zachpmanson/slackjaw/issues"
   },
   "dependencies": {
     "@slack/bolt": "^5.1.0",
@@ -42,5 +42,6 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
   },
-  "packageManager": "pnpm@11.27.0"
+  "packageManager": "pnpm@11.27.0",
+  "homepage": "https://github.com/zachpmanson/slackjaw"
 }
