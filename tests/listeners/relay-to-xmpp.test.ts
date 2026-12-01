@@ -252,6 +252,8 @@ class FakeRooms implements PuppetRooms {
     return undefined;
   }
 
+  async react() {}
+
   async leaveAs(room: string, jid: string) {
     this.present.delete(`${room} ${jid}`);
   }

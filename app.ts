@@ -10,6 +10,7 @@ import { xmppToSlack } from './bridge/mentions.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { avatarUrl } from './bridge/occupants.js';
 import { Puppets } from './bridge/puppets.js';
+import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
@@ -21,6 +22,7 @@ import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import directMessageListeners from './listeners/direct-messages/index.js';
 import registerListeners from './listeners/index.js';
 import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
+import { relayReactionsToSlack } from './listeners/reactions/relay-to-slack.js';
 
 const config = readBridgeConfig();
 
@@ -127,6 +129,16 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         slackBotFor: (puppet) => puppets.slackBotFor(puppet),
         findSender: (userId) => findSender(app.client, userId),
         avatars,
+      }),
+    );
+    rooms.onReactions(
+      relayReactionsToSlack({
+        client: app.client,
+        bridges,
+        messageIds,
+        tally: new ReactionTally(),
+        senderOf: (room, nick) => rooms.occupantAt(room, nick)?.jid ?? nick,
+        logger: app.logger,
       }),
     );
     if (config.legacyBridge) {
