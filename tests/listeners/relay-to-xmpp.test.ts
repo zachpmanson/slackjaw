@@ -225,6 +225,10 @@ class FakeRooms implements PuppetRooms {
     return 'joined' as const;
   }
 
+  async leaveAs(room: string, jid: string) {
+    this.present.delete(`${room} ${jid}`);
+  }
+
   async send(_room: string, _from: string, body: string, mentions: XmppMention[] = []) {
     this.sent.push({ body, mentions });
     return undefined;

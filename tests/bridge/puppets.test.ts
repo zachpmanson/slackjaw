@@ -40,6 +40,12 @@ class FakeRooms implements PuppetRooms {
     return 'joined';
   }
 
+  async leaveAs(room: string, jid: string) {
+    if (this.present.delete(`${room} ${jid}`)) {
+      this.calls.push(`leave ${jid}`);
+    }
+  }
+
   async send(room: string, from: string, body: string, mentions: XmppMention[] = []) {
     this.calls.push(`send ${from}: ${body}${mentions.map((mention) => ` [${mention.jid}]`).join('')}`);
     return `stanza-${this.calls.length}`;
@@ -81,6 +87,29 @@ describe('Puppets', () => {
       `send zach@${DOMAIN}/slackjaw: hi`,
       `send zach@${DOMAIN}/slackjaw: again`,
     ]);
+  });
+
+  it('takes a person out of a room and away from its members, then lets them back in when they speak', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    rooms.calls.length = 0;
+    await puppets.removeFrom(ROOM, zach);
+    assert.deepEqual(rooms.calls, [`leave zach@${DOMAIN}/slackjaw`, `grant none zach@${DOMAIN}`]);
+    rooms.calls.length = 0;
+    await puppets.speak(ROOM, zach, 'back');
+    assert.deepEqual(rooms.calls, [
+      `grant member zach@${DOMAIN}`,
+      `join zach@${DOMAIN}/slackjaw as Zach`,
+      `send zach@${DOMAIN}/slackjaw: back`,
+    ]);
+  });
+
+  it('revokes membership of a person who never spoke since the bridge started', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.removeFrom(ROOM, zach);
+    assert.deepEqual(rooms.calls, [`grant none zach@${DOMAIN}`]);
   });
 
   it('joins once when a sender posts twice at the same time', async () => {

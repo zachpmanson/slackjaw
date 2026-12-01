@@ -8,6 +8,7 @@ type ListedChannel = {
   name?: string;
   is_archived?: boolean;
   is_member?: boolean;
+  is_private?: boolean;
 };
 
 const collectChannels = async (
@@ -27,6 +28,7 @@ const collectChannels = async (
         name: channel.name,
         isArchived: !!channel.is_archived,
         isMember: alwaysMember || !!channel.is_member,
+        isPrivate: !!channel.is_private,
       });
     }
   }

@@ -36,6 +36,25 @@ describe('state store', () => {
     await assert.rejects(loadState(path));
   });
 
+  it('reads entries saved before channel visibility was recorded', async () => {
+    const path = await tempFile();
+    const entry = { room: 'r@m', channelName: 'r', managed: true, status: 'active' };
+    await writeFile(path, JSON.stringify({ version: 1, bridges: { C1: entry } }));
+    assert.deepEqual((await loadState(path)).bridges.C1, entry);
+  });
+
+  it('refuses an entry whose visibility is not a boolean', async () => {
+    const path = await tempFile();
+    await writeFile(
+      path,
+      JSON.stringify({
+        version: 1,
+        bridges: { C1: { room: 'r@m', channelName: 'r', managed: true, status: 'active', isPrivate: 'yes' } },
+      }),
+    );
+    await assert.rejects(loadState(path), /invalid entry for C1/);
+  });
+
   it('refuses an entry with an unknown status', async () => {
     const path = await tempFile();
     await writeFile(

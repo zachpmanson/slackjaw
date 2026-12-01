@@ -10,7 +10,7 @@ export type SlackSender = {
   avatarUrl?: string;
 };
 
-export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send'>;
+export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send' | 'leaveAs'>;
 
 export type PhotoHashes = (sender: SlackSender) => Promise<string | undefined>;
 
@@ -93,6 +93,15 @@ export class Puppets {
     });
     this.refreshPhoto(jid, sender);
     return spoken;
+  }
+
+  removeFrom(room: string, sender: SlackSender): Promise<void> {
+    const jid = this.jidFor(sender);
+    return this.enqueue(room, jid, async () => {
+      this.entered.delete(`${room} ${jid}`);
+      await this.rooms.leaveAs(room, jid);
+      await this.rooms.grant(room, bare(jid), 'none');
+    });
   }
 
   private refreshPhoto(jid: string, sender: SlackSender) {

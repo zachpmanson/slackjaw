@@ -14,6 +14,8 @@ class FakeRooms implements RoomControl {
   readonly existing = new Set<string>();
   readonly membersOnly = new Set<string>();
   readonly joined = new Set<string>();
+  readonly settings = new Map<string, Record<string, string>>();
+  readonly occupants = new Map<string, Map<string, string>>();
 
   async join(room: string): Promise<JoinOutcome> {
     this.calls.push(`join ${room}`);
@@ -30,7 +32,21 @@ class FakeRooms implements RoomControl {
   }
 
   async configure(room: string, values: Record<string, string>) {
-    this.calls.push(`configure ${room} ${values['muc#roomconfig_roomname']}`);
+    const current = this.settings.get(room) ?? {};
+    const changed = Object.entries(values).filter(([name, value]) => current[name] !== value);
+    this.settings.set(room, { ...current, ...values });
+    this.calls.push(
+      `configure ${room}${changed.map(([name, value]) => ` ${name.replace('muc#roomconfig_', '')}=${value}`).join('')}`,
+    );
+    return changed.length > 0;
+  }
+
+  async grant(room: string, jid: string, affiliation: string) {
+    this.calls.push(`${affiliation} ${room} ${jid}`);
+  }
+
+  occupantsIn(room: string) {
+    return new Map(this.occupants.get(room) ?? []);
   }
 
   async grantOwner(room: string, jid: string) {
@@ -64,12 +80,12 @@ const setUp = (state: BridgeState = emptyState()) => {
 describe('Bridges', () => {
   it('creates, configures and shares a room for a newly seen channel', async () => {
     const { bridges, rooms, state } = setUp();
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     assert.equal(bridges.roomFor('C1'), `general@${MUC}`);
     assert.equal(bridges.channelFor(`general@${MUC}`), 'C1');
     assert.deepEqual(rooms.calls, [
       `join general@${MUC}`,
-      `configure general@${MUC} #general`,
+      `configure general@${MUC} roomname=#general persistentroom=1 publicroom=0 membersonly=1 mam=1`,
       `owner general@${MUC} ${OWNER}`,
       `invite general@${MUC} ${OWNER}`,
     ]);
@@ -78,14 +94,105 @@ describe('Bridges', () => {
       channelName: 'general',
       managed: true,
       status: 'active',
+      isPrivate: true,
     });
+  });
+
+  it('lists the room of a public channel and opens it to everyone on the server', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    assert.deepEqual(rooms.settings.get(`general@${MUC}`), {
+      'muc#roomconfig_roomname': '#general',
+      'muc#roomconfig_persistentroom': '1',
+      'muc#roomconfig_publicroom': '1',
+      'muc#roomconfig_membersonly': '0',
+      mam: '1',
+    });
+    assert.equal(state.bridges.C1.isPrivate, false);
+    assert.ok(rooms.calls.includes(`owner general@${MUC} ${OWNER}`));
+  });
+
+  it('opens the rooms of public channels that were bridged before visibility was recorded', async () => {
+    const state = emptyState();
+    state.bridges.C1 = { room: `general@${MUC}`, channelName: 'general', managed: true, status: 'active' };
+    state.bridges.G1 = { room: `secret@${MUC}`, channelName: 'secret', managed: true, status: 'active' };
+    const { bridges, rooms } = setUp(state);
+    for (const room of [`general@${MUC}`, `secret@${MUC}`]) {
+      rooms.existing.add(room);
+      rooms.settings.set(room, { 'muc#roomconfig_publicroom': '0', 'muc#roomconfig_membersonly': '1', mam: '1' });
+    }
+    await bridges.joinActiveRooms();
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    await bridges.ensureBridged({ id: 'G1', name: 'secret', isPrivate: true });
+    assert.deepEqual(rooms.calls, [
+      `join general@${MUC}`,
+      `join secret@${MUC}`,
+      `configure general@${MUC} publicroom=1 membersonly=0`,
+      `configure secret@${MUC}`,
+    ]);
+    assert.equal(state.bridges.C1.isPrivate, false);
+    assert.equal(state.bridges.G1.isPrivate, true);
+  });
+
+  it('recreates a vanished room as private while the visibility of its channel is unknown', async () => {
+    const state = emptyState();
+    state.bridges.C1 = { room: `general@${MUC}`, channelName: 'general', managed: true, status: 'active' };
+    const { bridges, rooms } = setUp(state);
+    await bridges.joinActiveRooms();
+    assert.equal(rooms.settings.get(`general@${MUC}`)?.['muc#roomconfig_membersonly'], '1');
+  });
+
+  it('follows a channel made private and public again, keeping its puppets as members', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    rooms.occupants.set(
+      `general@${MUC}`,
+      new Map([
+        ['user.example.org/slackjaw', 'slack'],
+        ['zach@user.example.org/slackjaw', 'Zach'],
+      ]),
+    );
+    rooms.calls.length = 0;
+    await bridges.setVisibility('C1', true);
+    assert.deepEqual(rooms.calls, [
+      `member general@${MUC} zach@user.example.org`,
+      `configure general@${MUC} publicroom=0 membersonly=1`,
+    ]);
+    assert.equal(state.bridges.C1.isPrivate, true);
+    assert.equal(bridges.privateRoomFor('C1'), `general@${MUC}`);
+    rooms.calls.length = 0;
+    await bridges.setVisibility('C1', false);
+    assert.deepEqual(rooms.calls, [`configure general@${MUC} publicroom=1 membersonly=0`]);
+    assert.equal(bridges.privateRoomFor('C1'), undefined);
+  });
+
+  it('records a conversion of a stopped bridge and applies it when the bridge resumes', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
+    await bridges.deactivate('C1', 'archived');
+    rooms.calls.length = 0;
+    await bridges.setVisibility('C1', false);
+    assert.deepEqual(rooms.calls, []);
+    assert.equal(state.bridges.C1.isPrivate, false);
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    assert.deepEqual(rooms.calls, [`join general@${MUC}`, `configure general@${MUC} publicroom=1 membersonly=0`]);
+  });
+
+  it('never changes the visibility of the unmanaged single-channel room', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.adoptLegacy({ channel: 'C0', room: `locals@${MUC}` });
+    await bridges.ensureBridged({ id: 'C0', name: 'notify-zach', isPrivate: false });
+    await bridges.setVisibility('C0', true);
+    assert.deepEqual(rooms.calls, []);
+    assert.equal(state.bridges.C0.isPrivate, true);
+    assert.equal(bridges.privateRoomFor('C0'), undefined);
   });
 
   it('bridges a channel once when two events see it at the same time', async () => {
     const { bridges, rooms } = setUp();
     await Promise.all([
-      bridges.ensureBridged({ id: 'C1', name: 'general' }),
-      bridges.ensureBridged({ id: 'C1', name: 'general' }),
+      bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true }),
+      bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true }),
     ]);
     assert.equal(rooms.calls.filter((call) => call.startsWith('join')).length, 1);
   });
@@ -93,24 +200,24 @@ describe('Bridges', () => {
   it('never takes over a room that already exists outside the bridge', async () => {
     const { bridges, rooms } = setUp();
     rooms.existing.add(`general@${MUC}`);
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     assert.equal(bridges.roomFor('C1'), `general-c1@${MUC}`);
     assert.ok(rooms.calls.includes(`leave general@${MUC}`));
-    assert.ok(!rooms.calls.includes(`configure general@${MUC} #general`));
+    assert.ok(!rooms.calls.some((call) => call.startsWith(`configure general@${MUC} `)));
   });
 
   it('skips a room it cannot enter', async () => {
     const { bridges, rooms } = setUp();
     rooms.membersOnly.add(`general@${MUC}`);
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     assert.equal(bridges.roomFor('C1'), `general-c1@${MUC}`);
   });
 
   it('gives a reused channel name a different room', async () => {
     const { bridges } = setUp();
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     await bridges.rename({ id: 'C1', name: 'old-general' });
-    await bridges.ensureBridged({ id: 'C2', name: 'general' });
+    await bridges.ensureBridged({ id: 'C2', name: 'general', isPrivate: true });
     assert.equal(bridges.roomFor('C1'), `general@${MUC}`);
     assert.equal(bridges.roomFor('C2'), `general-c2@${MUC}`);
   });
@@ -118,21 +225,21 @@ describe('Bridges', () => {
   it('renames only the room title, and only for rooms it created', async () => {
     const { bridges, rooms } = setUp();
     await bridges.adoptLegacy({ channel: 'C0', room: `locals@${MUC}` });
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     rooms.calls.length = 0;
     await bridges.rename({ id: 'C0', name: 'notify' });
     await bridges.rename({ id: 'C1', name: 'town-square' });
-    assert.deepEqual(rooms.calls, [`configure general@${MUC} #town-square`]);
+    assert.deepEqual(rooms.calls, [`configure general@${MUC} roomname=#town-square`]);
     assert.equal(bridges.roomFor('C1'), `general@${MUC}`);
   });
 
   it('stops relaying an archived channel and resumes in the same room', async () => {
     const { bridges, rooms } = setUp();
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     await bridges.deactivate('C1', 'archived');
     assert.equal(bridges.roomFor('C1'), undefined);
     assert.ok(!rooms.joined.has(`general@${MUC}`));
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     assert.equal(bridges.roomFor('C1'), `general@${MUC}`);
     assert.ok(rooms.joined.has(`general@${MUC}`));
   });
@@ -142,14 +249,14 @@ describe('Bridges', () => {
     await bridges.adoptLegacy({ channel: 'C0', room: `locals@${MUC}` });
     rooms.existing.add(`locals@${MUC}`);
     await bridges.joinActiveRooms();
-    await bridges.ensureBridged({ id: 'C0', name: 'notify-zach' });
+    await bridges.ensureBridged({ id: 'C0', name: 'notify-zach', isPrivate: true });
     assert.equal(bridges.roomFor('C0'), `locals@${MUC}`);
     assert.deepEqual(rooms.calls, [`join locals@${MUC}`]);
   });
 
   it('refuses a single-channel room that disagrees with the saved bridge', async () => {
     const { bridges } = setUp();
-    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: true });
     await assert.rejects(bridges.adoptLegacy({ channel: 'C1', room: `locals@${MUC}` }), /does not match/);
     await assert.rejects(bridges.adoptLegacy({ channel: 'C2', room: `general@${MUC}` }), /already bridged/);
   });
@@ -160,7 +267,7 @@ class FakeSlack implements SlackDirectory {
 
   constructor(
     private readonly publicChannels: { id: string; name: string; isArchived?: boolean }[],
-    private readonly memberOf: Map<string, { name: string; isArchived?: boolean }>,
+    private readonly memberOf: Map<string, { name: string; isArchived?: boolean; isPrivate?: boolean }>,
     private readonly refuse = new Set<string>(),
   ) {}
 
@@ -170,6 +277,7 @@ class FakeSlack implements SlackDirectory {
       name: channel.name,
       isArchived: !!channel.isArchived,
       isMember: this.memberOf.has(channel.id),
+      isPrivate: false,
     }));
   }
 
@@ -179,6 +287,7 @@ class FakeSlack implements SlackDirectory {
       name: channel.name,
       isArchived: !!channel.isArchived,
       isMember: true,
+      isPrivate: !!channel.isPrivate,
     }));
   }
 
@@ -200,11 +309,13 @@ describe('reconcile', () => {
         { id: 'C1', name: 'general' },
         { id: 'C2', name: 'random' },
       ],
-      new Map([['G1', { name: 'secret' }]]),
+      new Map([['G1', { name: 'secret', isPrivate: true }]]),
     );
     await reconcile(bridges, slack, silent);
     assert.deepEqual(slack.joined, ['C1', 'C2']);
     assert.deepEqual(bridges.activeChannels().sort(), ['C1', 'C2', 'G1']);
+    assert.equal(bridges.privateRoomFor('C1'), undefined);
+    assert.equal(bridges.privateRoomFor('G1'), `secret@${MUC}`);
   });
 
   it('keeps going when one channel cannot be joined', async () => {

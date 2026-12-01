@@ -1,7 +1,12 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import { xml } from '@xmpp/component';
-import { configFormSubmit, missingConfigFields, readJoinPresence } from '../../bridge/muc-stanzas.js';
+import {
+  changedConfigFields,
+  configFormSubmit,
+  missingConfigFields,
+  readJoinPresence,
+} from '../../bridge/muc-stanzas.js';
 import { roomCandidates } from '../../bridge/room-names.js';
 
 const ROOM = 'general@muc.example.org';
@@ -72,6 +77,29 @@ describe('configFormSubmit', () => {
         ['muc#roomconfig_roomname', '#general'],
         ['muc#roomconfig_maxusers', '200'],
       ],
+    );
+  });
+
+  it('finds the fields whose value would change, reading booleans either way', () => {
+    const current = xml(
+      'x',
+      { xmlns: 'jabber:x:data', type: 'form' },
+      xml('field', { var: 'muc#roomconfig_publicroom', type: 'boolean' }, xml('value', {}, 'false')),
+      xml('field', { var: 'muc#roomconfig_membersonly', type: 'boolean' }, xml('value', {}, '1')),
+      xml('field', { var: 'muc#roomconfig_roomname' }, xml('value', {}, '#general')),
+    );
+    assert.deepEqual(
+      changedConfigFields(current, {
+        'muc#roomconfig_publicroom': '0',
+        'muc#roomconfig_membersonly': '1',
+        'muc#roomconfig_roomname': '#general',
+        mam: '1',
+      }),
+      [],
+    );
+    assert.deepEqual(
+      changedConfigFields(current, { 'muc#roomconfig_publicroom': '1', 'muc#roomconfig_membersonly': 'false' }),
+      ['muc#roomconfig_publicroom', 'muc#roomconfig_membersonly'],
     );
   });
 

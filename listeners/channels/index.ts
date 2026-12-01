@@ -1,5 +1,8 @@
 import type { App, Logger } from '@slack/bolt';
 import type { Bridges } from '../../bridge/bridges.js';
+import type { Puppets } from '../../bridge/puppets.js';
+import { visibilityAfterConversion } from '../../bridge/visibility.js';
+import { findSender } from '../messages/relay-to-xmpp.js';
 
 type SlackClient = App['client'];
 
@@ -8,7 +11,7 @@ const bridgeCurrentChannel = async (client: SlackClient, bridges: Bridges, chann
   if (!channel?.id || !channel.name || channel.is_archived) {
     return;
   }
-  await bridges.ensureBridged({ id: channel.id, name: channel.name });
+  await bridges.ensureBridged({ id: channel.id, name: channel.name, isPrivate: !!channel.is_private });
 };
 
 const logFailure = async (logger: Logger, action: string, task: () => Promise<void>) => {
@@ -19,12 +22,30 @@ const logFailure = async (logger: Logger, action: string, task: () => Promise<vo
   }
 };
 
-const register = (app: App, bridges: Bridges, botUserId: string) => {
+const register = (app: App, bridges: Bridges, puppets: Puppets, botUserId: string) => {
   app.event('member_joined_channel', async ({ event, client, logger }) => {
     if (event.user !== botUserId) {
       return;
     }
     await logFailure(logger, `bridge ${event.channel}`, () => bridgeCurrentChannel(client, bridges, event.channel));
+  });
+
+  app.event('member_left_channel', async ({ event, client, logger }) => {
+    const room = bridges.privateRoomFor(event.channel);
+    if (!room || event.user === botUserId) {
+      return;
+    }
+    await logFailure(logger, `remove ${event.user} from ${room}`, async () => {
+      await puppets.removeFrom(room, await findSender(client, event.user));
+    });
+  });
+
+  app.event('message', async ({ event, logger }) => {
+    const isPrivate = visibilityAfterConversion((event as { subtype?: string }).subtype);
+    if (isPrivate === undefined) {
+      return;
+    }
+    await logFailure(logger, `convert ${event.channel}`, () => bridges.setVisibility(event.channel, isPrivate));
   });
 
   app.event('channel_created', async ({ event, client, logger }) => {
