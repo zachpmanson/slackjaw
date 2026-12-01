@@ -2,9 +2,9 @@ import { App, LogLevel } from '@slack/bolt';
 import 'dotenv/config';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
+import { xmppToSlack } from './bridge/mentions.js';
 import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
-import { escapeForSlack } from './bridge/relay.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
@@ -24,12 +24,13 @@ const app = new App({
     const state = await loadState(config.stateFile);
     const rooms = await connectXmppRooms(
       config.xmpp,
-      async ({ room, nick, body }) => {
+      async ({ room, nick, body, mentions }) => {
         const channel = bridges.channelFor(room);
         if (!channel) {
           return;
         }
-        await app.client.chat.postMessage({ channel, text: escapeForSlack(body), username: nick });
+        const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room));
+        await app.client.chat.postMessage({ channel, text, username: nick });
       },
       app.logger,
     );
@@ -38,6 +39,7 @@ const app = new App({
       roomOwners: config.xmpp.roomOwners,
       logger: app.logger,
     });
+    const puppets = new Puppets(rooms, config.xmpp.domain, app.logger);
     if (config.legacyBridge) {
       await bridges.adoptLegacy(config.legacyBridge);
     }
@@ -47,7 +49,7 @@ const app = new App({
     if (!botUserId) {
       throw new Error('Slack auth.test returned no bot user');
     }
-    registerListeners(app, bridges, new Puppets(rooms, config.xmpp.domain, app.logger), botUserId);
+    registerListeners(app, bridges, puppets, botUserId);
     await app.start();
     try {
       await reconcile(bridges, slackDirectory(app.client), app.logger);

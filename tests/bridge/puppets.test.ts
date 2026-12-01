@@ -1,5 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import type { XmppMention } from '../../bridge/mentions.js';
 import { type PuppetRooms, Puppets, puppetLocalpart, puppetNick } from '../../bridge/puppets.js';
 import type { JoinOutcome } from '../../bridge/xmpp-rooms.js';
 
@@ -9,11 +10,20 @@ const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
 class FakeRooms implements PuppetRooms {
   readonly calls: string[] = [];
-  readonly present = new Set<string>();
+  readonly present = new Map<string, string>();
+  readonly taken = new Set<string>();
   refuse = false;
 
   isPresent(room: string, jid: string) {
     return this.present.has(`${room} ${jid}`);
+  }
+
+  occupantsIn(room: string) {
+    return new Map(
+      [...this.present]
+        .filter(([key]) => key.startsWith(`${room} `))
+        .map(([key, nick]) => [key.slice(room.length + 1), nick]),
+    );
   }
 
   async grant(room: string, jid: string, affiliation: string) {
@@ -26,12 +36,12 @@ class FakeRooms implements PuppetRooms {
     if (this.refuse) {
       return 'refused';
     }
-    this.present.add(`${room} ${jid}`);
+    this.present.set(`${room} ${jid}`, this.taken.has(nick) ? `${nick}_` : nick);
     return 'joined';
   }
 
-  async send(room: string, from: string, body: string) {
-    this.calls.push(`send ${from}: ${body}`);
+  async send(room: string, from: string, body: string, mentions: XmppMention[] = []) {
+    this.calls.push(`send ${from}: ${body}${mentions.map((mention) => ` [${mention.jid}]`).join('')}`);
   }
 }
 
@@ -102,5 +112,32 @@ describe('Puppets', () => {
     const puppets = new Puppets(rooms, DOMAIN, silent);
     await assert.rejects(puppets.speak(ROOM, zach, 'hi'), /refused/);
     assert.ok(!rooms.calls.some((call) => call.startsWith('send')));
+  });
+
+  it('passes mention references through with the message', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi @Bob', [{ begin: 3, end: 7, jid: `bob@${DOMAIN}` }]);
+    assert.ok(rooms.calls.includes(`send zach@${DOMAIN}/slackjaw: hi @Bob [bob@${DOMAIN}]`));
+  });
+
+  it('knows which nick in a room belongs to which Slack person, including taken nicks', async () => {
+    const rooms = new FakeRooms();
+    rooms.taken.add('Alice');
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    const alice = { userId: 'U2', username: 'alice', displayName: 'Alice' };
+    await puppets.speak(ROOM, zach, 'hi');
+    await puppets.speak(ROOM, alice, 'hello');
+    const users = puppets.slackUsersIn(ROOM);
+    assert.deepEqual(
+      [...users.byNick],
+      [
+        ['Zach', 'U1'],
+        ['Alice_', 'U2'],
+      ],
+    );
+    assert.equal(users.byJid.get(`alice@${DOMAIN}`), 'U2');
+    assert.equal(puppets.nickIn(ROOM, alice), 'Alice_');
+    assert.equal(puppets.nickIn('other@muc.slack.example.org', alice), 'Alice');
   });
 });

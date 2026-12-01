@@ -1,6 +1,7 @@
 import type { Logger } from '@slack/bolt';
 import { component } from '@xmpp/component';
 import type { XmppConfig } from './config.js';
+import type { XmppMention } from './mentions.js';
 import {
   type Affiliation,
   affiliationChange,
@@ -24,12 +25,13 @@ export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
   joinAs: (room: string, jid: string, nick: string) => Promise<JoinOutcome>;
   isPresent: (room: string, jid: string) => boolean;
+  occupantsIn: (room: string) => ReadonlyMap<string, string>;
   configure: (room: string, values: Record<string, string>) => Promise<void>;
   grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
-  send: (room: string, from: string, body: string) => Promise<void>;
+  send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<void>;
   stop: () => Promise<void>;
 };
 
@@ -146,6 +148,7 @@ export const connectXmppRooms = async (
     join: (room) => joinAs(room, bridgeJid, config.nick),
     joinAs,
     isPresent: (room, jid) => occupants.get(room)?.has(jid) ?? false,
+    occupantsIn: (room) => new Map(occupants.get(room) ?? []),
     configure: async (room, values) => {
       const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(bridgeJid, room)));
       if (!form) {
@@ -169,8 +172,8 @@ export const connectXmppRooms = async (
         await xmpp.send(leavePresence(jid, room, nick));
       }
     },
-    send: async (room, from, body) => {
-      await xmpp.send(groupchatMessage(from, room, body));
+    send: async (room, from, body, mentions = []) => {
+      await xmpp.send(groupchatMessage(from, room, body, mentions));
     },
     stop: async () => {
       await xmpp.stop();

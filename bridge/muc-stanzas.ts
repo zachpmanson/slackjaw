@@ -1,5 +1,6 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
+import type { XmppMention } from './mentions.js';
 
 const MUC = 'http://jabber.org/protocol/muc';
 const MUC_USER = `${MUC}#user`;
@@ -7,6 +8,7 @@ const MUC_OWNER = `${MUC}#owner`;
 const MUC_ADMIN = `${MUC}#admin`;
 const DATA_FORMS = 'jabber:x:data';
 const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
+export const REFERENCES = 'urn:xmpp:reference:0';
 
 export type Affiliation = 'owner' | 'member';
 
@@ -23,8 +25,21 @@ export const joinPresence = (from: string, room: string, nick: string): Element 
 export const leavePresence = (from: string, room: string, nick: string): Element =>
   xml('presence', { from, to: `${room}/${nick}`, type: 'unavailable' });
 
-export const groupchatMessage = (from: string, room: string, body: string): Element =>
-  xml('message', { from, to: room, type: 'groupchat' }, xml('body', {}, body));
+export const groupchatMessage = (from: string, room: string, body: string, mentions: XmppMention[] = []): Element =>
+  xml(
+    'message',
+    { from, to: room, type: 'groupchat' },
+    xml('body', {}, body),
+    ...mentions.map(({ begin, end, jid }) =>
+      xml('reference', {
+        xmlns: REFERENCES,
+        type: 'mention',
+        begin: String(begin),
+        end: String(end),
+        uri: `xmpp:${jid}`,
+      }),
+    ),
+  );
 
 export const configFormRequest = (from: string, room: string): Element =>
   xml('iq', { from, type: 'get', to: room }, xml('query', { xmlns: MUC_OWNER }));

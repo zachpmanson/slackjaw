@@ -1,4 +1,5 @@
 import type { Element } from '@xmpp/xml';
+import type { XmppMention } from './mentions.js';
 
 export type SlackMessage = {
   channel: string;
@@ -12,6 +13,7 @@ export type RoomMessage = {
   room: string;
   nick: string;
   body: string;
+  mentions: XmppMention[];
 };
 
 const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast']);
@@ -31,6 +33,17 @@ export const decodeSlackEntities = (text: string): string =>
 
 export const escapeForSlack = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+
+const readMentions = (stanza: Element): XmppMention[] =>
+  stanza
+    .getChildren('reference', 'urn:xmpp:reference:0')
+    .filter((reference) => reference.attrs.type === 'mention' && String(reference.attrs.uri ?? '').startsWith('xmpp:'))
+    .map((reference) => ({
+      begin: Number(reference.attrs.begin),
+      end: Number(reference.attrs.end),
+      jid: String(reference.attrs.uri).slice('xmpp:'.length).split('?')[0],
+    }))
+    .filter(({ begin, end }) => Number.isInteger(begin) && Number.isInteger(end) && begin >= 0 && begin < end);
 
 export const readRoomMessage = (
   stanza: Element,
@@ -57,5 +70,5 @@ export const readRoomMessage = (
   if (!body) {
     return null;
   }
-  return { room, nick, body };
+  return { room, nick, body, mentions: readMentions(stanza) };
 };

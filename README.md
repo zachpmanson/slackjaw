@@ -19,6 +19,26 @@ slackjaw is an XMPP component ([XEP-0114](https://xmpp.org/extensions/xep-0114.h
 
 The domain needs no DNS record or certificate: only the XMPP server it connects to routes it.
 
+## Mentions, channels and links
+
+Slack to XMPP:
+
+| Slack                            | XMPP                                                                                                                            |
+| -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `@Zach`                          | `@Zach`, using their nick in that room, with a [XEP-0372](https://xmpp.org/extensions/xep-0372.html) reference to their address |
+| `#general`                       | `#general`                                                                                                                      |
+| `@here`, `@channel`, `@everyone` | `@here`, `@channel`, `@everyone`                                                                                                |
+| `@eng` (user group)              | `@eng`                                                                                                                          |
+| a link with a label              | `label (https://…)`                                                                                                             |
+
+XMPP to Slack, a Slack person becomes a real Slack mention when the message:
+
+- starts with their nick and `:` or `,` (`Zach: lunch?`),
+- has `@` and their nick (`ask @Zach`), or
+- has a XEP-0372 mention reference to their address.
+
+The bridge knows a Slack person's nick in a room once they have spoken there since it started. Everything else, including `@here` and `@channel`, stays plain text, so XMPP users can't notify the whole Slack channel.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -92,13 +112,14 @@ nix build      # the package, as naboo runs it
 - `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP component connection, room joins and room setup.
 - `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
 - `bridge/state-store.ts`: the state file.
-- `bridge/relay.ts`: which messages to relay, and the text conversion.
+- `bridge/relay.ts`: which messages to relay.
+- `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
 
 ## Not done yet
 
-- Slack mentions (`<@U123>`), channel links and files go to XMPP as raw text.
+- Files go to XMPP as raw text.
 - Threads: thread replies stay in Slack unless they are also sent to the channel.
 - Edits, deletes and reactions are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.

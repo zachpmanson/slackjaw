@@ -54,7 +54,22 @@ describe('readRoomMessage', () => {
       room: ROOM,
       nick: 'alice',
       body: 'hello',
+      mentions: [],
     });
+  });
+
+  it('reads mention references, and drops other reference types and broken offsets', () => {
+    const reference = (attrs: Record<string, string>) => xml('reference', { xmlns: 'urn:xmpp:reference:0', ...attrs });
+    const message = groupchat(
+      `${ROOM}/alice`,
+      'hi Zach',
+      reference({ type: 'mention', begin: '3', end: '7', uri: 'xmpp:zach@user.slack.example.org' }),
+      reference({ type: 'data', begin: '0', end: '2', uri: 'https://example.org' }),
+      reference({ type: 'mention', begin: '5', end: '2', uri: 'xmpp:bob@example.org' }),
+    );
+    assert.deepEqual(readRoomMessage(message, OWN_NICKS)?.mentions, [
+      { begin: 3, end: 7, jid: 'zach@user.slack.example.org' },
+    ]);
   });
 
   it('skips the echo of its own messages, from the bridge and from Slack senders it speaks for', () => {

@@ -1,4 +1,5 @@
 import type { BridgeLogger } from './bridges.js';
+import type { XmppMention } from './mentions.js';
 import type { XmppRooms } from './xmpp-rooms.js';
 
 export type SlackSender = {
@@ -7,7 +8,12 @@ export type SlackSender = {
   displayName?: string;
 };
 
-export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'grant' | 'send'>;
+export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send'>;
+
+export type SlackUsersInRoom = {
+  byNick: ReadonlyMap<string, string>;
+  byJid: ReadonlyMap<string, string>;
+};
 
 const VALID_LOCALPART = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
@@ -22,6 +28,7 @@ export const puppetNick = ({ userId, username, displayName }: SlackSender): stri
 export class Puppets {
   private readonly nicks = new Map<string, string>();
   private readonly queues = new Map<string, Promise<void>>();
+  private readonly userIds = new Map<string, string>();
 
   constructor(
     private readonly rooms: PuppetRooms,
@@ -33,13 +40,29 @@ export class Puppets {
     return `${puppetLocalpart(sender)}@${this.domain}/slackjaw`;
   }
 
-  speak(room: string, sender: SlackSender, body: string): Promise<void> {
+  nickIn(room: string, sender: SlackSender): string {
+    return this.rooms.occupantsIn(room).get(this.jidFor(sender)) ?? puppetNick(sender);
+  }
+
+  slackUsersIn(room: string): SlackUsersInRoom {
+    const byNick = new Map<string, string>();
+    for (const [jid, nick] of this.rooms.occupantsIn(room)) {
+      const userId = this.userIds.get(jid.split('/')[0]);
+      if (userId) {
+        byNick.set(nick, userId);
+      }
+    }
+    return { byNick, byJid: this.userIds };
+  }
+
+  speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<void> {
     const jid = this.jidFor(sender);
+    this.userIds.set(jid.split('/')[0], sender.userId);
     const key = `${room} ${jid}`;
     const previous = this.queues.get(key) ?? Promise.resolve();
     const task = async () => {
       await this.enter(room, jid, puppetNick(sender));
-      await this.rooms.send(room, jid, body);
+      await this.rooms.send(room, jid, body, mentions);
     };
     const next = previous.then(task, task);
     const settled = next.catch(() => undefined);
