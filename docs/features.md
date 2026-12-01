@@ -48,7 +48,11 @@ Nothing inside code becomes a mention, broadcast, channel or link, in either dir
 
 ## Formatting
 
-Slack mrkdwn and XMPP [Message Styling (XEP-0393)](https://xmpp.org/extensions/xep-0393.html) use the same markers, so most formatting passes through unchanged:
+`SLACKJAW_XMPP_FORMAT` sets how the XMPP side writes formatting: `styling` (the default) for XMPP [Message Styling (XEP-0393)](https://xmpp.org/extensions/xep-0393.html), or `markdown` for rooms where mostly bots, such as LLM agents, read and write [Markdown](#markdown). Mentions, broadcasts, user groups, channel links, dates, replies and threads work the same either way, and XEP-0372 references point at the right characters.
+
+### Message Styling
+
+Slack mrkdwn and XEP-0393 use the same markers, so most formatting passes through unchanged:
 
 | Slack                            | XMPP                                                       |
 | -------------------------------- | ---------------------------------------------------------- |
@@ -68,6 +72,44 @@ The bridge never changes the characters of a message: mostly bots read these roo
 - Neither side styles across lines or inside code.
 - Slack quotes don't nest. Deeper XMPP quote levels show as `>` inside a Slack quote.
 - Text after the opening ` ``` ` of an XMPP code block (a language hint) is dropped. A code block without a closing ` ``` ` ends with the message, as in XMPP.
+
+### Markdown
+
+With `SLACKJAW_XMPP_FORMAT=markdown`, the bridge reads XMPP messages as [CommonMark](https://spec.commonmark.org/) with GitHub's strikethrough, and writes Slack messages to XMPP as Markdown.
+
+| XMPP Markdown                                | Slack                                                    |
+| -------------------------------------------- | -------------------------------------------------------- |
+| `**bold**`, `__bold__`                       | `*bold*`                                                 |
+| `*italic*`, `_italic_`                       | `_italic_`                                               |
+| `~~strike~~`, `~strike~`                     | `~strike~`                                               |
+| `` `code` ``                                 | `` `code` ``                                             |
+| ` ```lang ` or `~~~` fences                  | ` ``` ` fences; the language is dropped                  |
+| `> quote`, `> > nested`                      | `> quote`; deeper levels show as `>` inside the quote    |
+| `[text](https://…)`, `![alt](https://…)`     | `<https://…\|text>`                                      |
+| `<https://…>`, `<me@example.org>`            | `<https://…>`, `<mailto:me@example.org\|me@example.org>` |
+| `# Heading` to `###### Heading`              | `*Heading*` on its own line                              |
+| `- item`, `* item`, `+ item`                 | `• item`, keeping the indent; `1. item` stays as it is   |
+| `\*`, `\_`, `\#` and other backslash escapes | the character itself                                     |
+
+| Slack                        | XMPP Markdown                                                                                                   |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `*bold*`                     | `**bold**`                                                                                                      |
+| `_italic_`                   | `*italic*`, which works inside a word, unlike `_`                                                               |
+| `~strike~`                   | `~~strike~~`                                                                                                    |
+| `` `code` ``, ` ```code``` ` | `` `code` ``, and ` ``` ` fences on their own lines                                                             |
+| `> quote`                    | `> quote`                                                                                                       |
+| `<https://…\|text>`          | `[text](https://…)`, or `text (https://…)` where the text has `[` or `]` or the URL can't go in a Markdown link |
+| `<https://…>`                | `https://…`                                                                                                     |
+| `:tada:`                     | 🎉, outside code                                                                                                |
+
+The same rule holds as for Message Styling: the bridge never changes the characters of a message's text, only the markers it translates.
+
+- Text from Slack is not backslash-escaped. Bots read the raw text, so `snake_case`, `2*3*4` or `* not a list` arrive exactly as typed, even where a Markdown renderer would style them.
+- Where Slack can't show a style Markdown can, such as `foo**bar**baz` in the middle of a word, the original Markdown markers reach Slack as plain text. A heading Slack can't make bold arrives as plain text.
+- Slack has no escape character, so an escaped `\*not bold\*` reaches Slack as `*not bold*`, which Slack shows in bold.
+- Nothing inside code, inline or fenced, is restyled or becomes a mention or link. Text in a link's label is plain text: an `@nick` there stays text.
+- Bare URLs are left alone, so `_` and `*` in them never start a style. Other text is read as a Markdown renderer would read it: `__init__.py` outside code reaches Slack with `init` in bold.
+- Styles don't span lines. Tables, HTML, setext (`===` underlined) headings, indented code blocks and reference-style links stay as text; `---` and `* * *` breaks stay as written.
 
 XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
 

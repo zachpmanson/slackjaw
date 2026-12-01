@@ -7,6 +7,7 @@ import { puppetLocalpart, type SlackSender } from './puppets.js';
 import { type FilePuppets, type SlackFile, type SlackFileSharing, shareSlackFiles } from './slack-files.js';
 import type { SlackPeople } from './slack-people.js';
 import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
+import type { XmppFormat } from './xmpp-format.js';
 
 export type DirectSlack = {
   openDm: (userId: string) => Promise<string>;
@@ -26,6 +27,7 @@ export type DirectMessagesOptions = {
   xmpp: DirectXmpp;
   fileUploads: Pick<XmppFileRelay, 'files' | 'urlHosts' | 'maxBytes' | 'fetcher'>;
   fileSharing: SlackFileSharing;
+  xmppFormat?: XmppFormat;
   logger: BridgeLogger;
 };
 
@@ -66,7 +68,7 @@ export class DirectMessages {
     if (!message) {
       return;
     }
-    const { people, partners, slack, logger } = this.options;
+    const { people, partners, slack, logger, xmppFormat } = this.options;
     const sender = bare(message.from);
     if (!this.isAllowed(sender)) {
       logger.warn(`Refused a direct message from ${sender} to ${message.localpart}: domain not allowed`);
@@ -91,12 +93,12 @@ export class DirectMessages {
         {
           ...this.options.fileUploads,
           logger,
-          formatCaption: (caption) => xmppToSlack(caption, [], slackUsers),
+          formatCaption: (caption) => xmppToSlack(caption, [], slackUsers, undefined, xmppFormat),
         },
       );
       if (!sharedFile) {
         const body = message.body.trim() ? message.body : (message.oobUrl ?? '');
-        await slack.post(channel, xmppToSlack(body, message.mentions, slackUsers), sender);
+        await slack.post(channel, xmppToSlack(body, message.mentions, slackUsers, undefined, xmppFormat), sender);
       }
     } catch (error) {
       logger.error(`Unable to deliver a direct message from ${sender} to Slack user ${person.userId}`, error);

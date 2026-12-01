@@ -24,6 +24,8 @@ export type Cell = {
   mention?: string;
   mentionStart?: boolean;
   source?: number;
+  markers?: Readonly<Record<number, string>>;
+  raw?: boolean;
 };
 
 export type Block = { quote: number } & ({ pre: false; cells: Cell[] } | { pre: true; lines: string[] });
@@ -35,13 +37,24 @@ export type RenderedMarkup = { text: string; mention?: string };
 type Directive = { opener: boolean; partner: number };
 type Parsed = { styles: number[]; directives: (Directive | undefined)[] };
 
-type Token = { text: string; cell: number; flag?: number; partner?: number };
+export type Token = { text: string; cell: number; flag?: number; partner?: number };
 
-type Dialect = {
-  parse: (chars: readonly string[]) => Parsed;
+export type Fix = { literal: true } | { demote: number; flag: number };
+
+export type Dialect = {
+  markers: ReadonlyMap<number, string>;
+  mismatch: (cells: readonly Cell[], tokens: readonly Token[]) => Fix | undefined;
 };
 
-const isWhitespace = (character: string | undefined): boolean =>
+export type SourceLine = { chars: string[]; offset: number };
+
+export type XmppText = {
+  dialect: Dialect;
+  slack: Dialect;
+  parseBlocks: (lines: readonly SourceLine[]) => Block[];
+};
+
+export const isWhitespace = (character: string | undefined): boolean =>
   character !== undefined && /^[\p{White_Space}\p{Z}]$/u.test(character);
 
 const isWord = (character: string | undefined): boolean =>
@@ -104,7 +117,7 @@ export const parseXmppSpans = (chars: readonly string[]): Parsed => {
 const URL_SCHEMES = ['https://', 'http://', 'ftp://', 'mailto:'];
 const URL_TRAILING = /^[.,;:!?)'"*_~`]$/;
 
-const urlEnd = (chars: readonly string[], start: number): number => {
+export const urlEnd = (chars: readonly string[], start: number): number => {
   if (isWord(chars[start - 1])) {
     return -1;
   }
@@ -240,14 +253,14 @@ const runLength = (cells: readonly Cell[], from: number, flag: number): number =
   return end - from;
 };
 
-const renderTokens = (cells: readonly Cell[]): Token[] => {
+const renderTokens = (cells: readonly Cell[], markers: ReadonlyMap<number, string>): Token[] => {
   const tokens: Token[] = [];
   const open: { flag: number; at: number }[] = [];
   const close = () => {
     const opener = open.pop() as { flag: number; at: number };
     tokens[opener.at].partner = tokens.length;
     tokens.push({
-      text: MARKER_OF_FLAG.get(opener.flag) as string,
+      text: markers.get(opener.flag) as string,
       cell: tokens[opener.at].cell,
       flag: opener.flag,
       partner: opener.at,
@@ -270,9 +283,9 @@ const renderTokens = (cells: readonly Cell[]): Token[] => {
     const opening = MARKERS.filter(([flag]) => cell.style & flag && !open.some((entry) => entry.flag === flag)).sort(
       ([a], [b]) => Number(a === CODE) - Number(b === CODE) || runLength(cells, index, b) - runLength(cells, index, a),
     );
-    for (const [flag, marker] of opening) {
+    for (const [flag] of opening) {
       open.push({ flag, at: tokens.length });
-      tokens.push({ text: marker, cell: index, flag });
+      tokens.push({ text: markers.get(flag) as string, cell: index, flag });
     }
     tokens.push({ text: cell.text, cell: index });
   });
@@ -282,7 +295,7 @@ const renderTokens = (cells: readonly Cell[]): Token[] => {
   return tokens;
 };
 
-const demote = (cells: Cell[], index: number, flag: number): Cell[] => {
+const demote = (cells: Cell[], index: number, flag: number, sourceMarkers: ReadonlyMap<number, string>): Cell[] => {
   let start = index;
   while (start > 0 && cells[start - 1].style & flag) {
     start--;
@@ -291,17 +304,43 @@ const demote = (cells: Cell[], index: number, flag: number): Cell[] => {
   while (end < cells.length && cells[end].style & flag) {
     end++;
   }
-  const marker = MARKER_OF_FLAG.get(flag) as string;
+  const marker = Array.from(cells[start].markers?.[flag] ?? (sourceMarkers.get(flag) as string));
   return [
     ...cells.slice(0, start),
-    { text: marker, style: cells[start].style & ~flag },
+    ...marker.map((text) => ({ text, style: cells[start].style & ~flag })),
     ...cells.slice(start, end).map((cell) => ({ ...cell, style: cell.style & ~flag })),
-    { text: marker, style: cells[end - 1].style & ~flag },
+    ...marker.map((text) => ({ text, style: cells[end - 1].style & ~flag })),
     ...cells.slice(end),
   ];
 };
 
-type Fix = { literal: true } | { demote: number; flag: number };
+const lowestFlag = (style: number): number => style & -style;
+
+const findPersistentMismatch = (cells: readonly Cell[], tokens: readonly Token[], parsed: Parsed): Fix | undefined => {
+  let literal = false;
+  for (const [index, token] of tokens.entries()) {
+    const directive = parsed.directives[index];
+    if (token.flag !== undefined) {
+      if (directive?.partner !== token.partner) {
+        return { demote: token.cell, flag: token.flag };
+      }
+      continue;
+    }
+    if (directive) {
+      const opener = tokens[directive.opener ? index : directive.partner];
+      if (opener.flag !== undefined) {
+        return { demote: opener.cell, flag: opener.flag };
+      }
+      literal = true;
+      continue;
+    }
+    const missing = cells[token.cell].style & ~parsed.styles[index];
+    if (missing) {
+      return { demote: token.cell, flag: lowestFlag(missing) };
+    }
+  }
+  return literal ? { literal: true } : undefined;
+};
 
 const findMismatch = (cells: readonly Cell[], tokens: readonly Token[], parsed: Parsed): Fix | undefined => {
   for (const [index, token] of tokens.entries()) {
@@ -328,24 +367,35 @@ const MAX_FIXES = 1000;
 
 type Rendered = { text: string; cell?: Cell };
 
-const renderLine = (cells: readonly Cell[], dialect: Dialect): Rendered[] => {
+const renderLine = (
+  cells: readonly Cell[],
+  dialect: Dialect,
+  sourceMarkers: ReadonlyMap<number, string>,
+): Rendered[] => {
   let current = trimStyles([...cells]);
   for (let attempt = 0; attempt < MAX_FIXES; attempt++) {
-    const tokens = renderTokens(current);
-    const fix = findMismatch(current, tokens, dialect.parse(tokens.map((token) => token.text)));
+    const tokens = renderTokens(current, dialect.markers);
+    const fix = dialect.mismatch(current, tokens);
     if (!fix || 'literal' in fix) {
       return tokens.map((token) =>
         token.flag === undefined ? { text: token.text, cell: current[token.cell] } : { text: token.text },
       );
     }
-    current = demote(current, fix.demote, fix.flag);
+    current = demote(current, fix.demote, fix.flag, sourceMarkers);
   }
   return current.map((cell) => ({ text: cell.text, cell }));
 };
 
-const xmppDialect: Dialect = { parse: parseXmppSpans };
+const spanDialect = (parse: (chars: readonly string[]) => Parsed, find = findMismatch): Dialect => ({
+  markers: MARKER_OF_FLAG,
+  mismatch: (cells, tokens) => find(cells, tokens, parse(tokens.map((token) => token.text))),
+});
 
-const slackDialect: Dialect = { parse: parseSlackSpans };
+const xmppDialect = spanDialect(parseXmppSpans);
+
+const slackDialect = spanDialect(parseSlackSpans);
+
+export const persistentSlackDialect = spanDialect(parseSlackSpans, findPersistentMismatch);
 
 const SLACK_MARKUP = /<[^<>]+>/g;
 
@@ -514,9 +564,10 @@ const parseSlackBlocks = (text: string, renderMarkup: MarkupRenderer): Block[] =
 const quoted = (depth: number, content: string): string =>
   depth === 0 ? content : `${'>'.repeat(depth)}${content ? ' ' : ''}${content}`;
 
-export const slackToXmppStyling = (
+export const slackToXmppText = (
   text: string,
   renderMarkup: MarkupRenderer,
+  xmpp: XmppText,
 ): { body: string; mentions: TextMention[] } => {
   const pieces: { text: string; mention?: string; mentionStart?: boolean }[] = [];
   parseSlackBlocks(text, renderMarkup).forEach((block, index) => {
@@ -527,7 +578,7 @@ export const slackToXmppStyling = (
       pieces.push({ text: [FENCE, ...block.lines, FENCE].map((line) => quoted(block.quote, line)).join('\n') });
       return;
     }
-    const rendered = renderLine(block.cells, xmppDialect);
+    const rendered = renderLine(block.cells, xmpp.dialect, MARKER_OF_FLAG);
     if (block.quote > 0) {
       pieces.push({ text: quoted(block.quote, '') + (rendered.length > 0 ? ' ' : '') });
     }
@@ -553,8 +604,6 @@ export const slackToXmppStyling = (
   }
   return { body, mentions };
 };
-
-type SourceLine = { chars: string[]; offset: number };
 
 const splitSourceLines = (chars: readonly string[]): SourceLine[] => {
   const lines: SourceLine[] = [];
@@ -629,7 +678,8 @@ const withMentions = (cells: readonly Cell[], mentions: readonly TextMention[]):
   return result;
 };
 
-const slackText = ({ text, cell }: Rendered): string => (!cell || cell.mention ? text : escapeForSlack(text));
+const slackText = ({ text, cell }: Rendered): string =>
+  !cell || cell.mention || cell.raw ? text : escapeForSlack(text);
 
 const slackQuoted = (depth: number, content: string): string => {
   if (depth === 0) {
@@ -639,15 +689,22 @@ const slackQuoted = (depth: number, content: string): string => {
   return content ? `${prefix} ${content}` : prefix;
 };
 
-export const xmppToSlackMrkdwn = (body: string, mentions: readonly TextMention[]): string =>
-  parseXmppBlocks(splitSourceLines(Array.from(body)), 0)
+export const stylingText: XmppText = {
+  dialect: xmppDialect,
+  slack: slackDialect,
+  parseBlocks: (lines) => parseXmppBlocks(lines, 0),
+};
+
+export const xmppToSlackMrkdwn = (body: string, mentions: readonly TextMention[], xmpp: XmppText): string =>
+  xmpp
+    .parseBlocks(splitSourceLines(Array.from(body)))
     .map((block) => {
       if (block.pre) {
         return [FENCE, ...block.lines.map((line) => escapeForSlack(line)), FENCE]
           .map((line) => slackQuoted(block.quote, line))
           .join('\n');
       }
-      const rendered = renderLine(withMentions(block.cells, mentions), slackDialect);
+      const rendered = renderLine(withMentions(block.cells, mentions), xmpp.slack, xmpp.dialect.markers);
       return slackQuoted(block.quote, rendered.map(slackText).join(''));
     })
     .join('\n');
