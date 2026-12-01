@@ -1,4 +1,5 @@
-import { decodeSlackEntities, escapeForSlack } from './relay.js';
+import { slackToXmppStyling, xmppToSlackMrkdwn } from './formatting.js';
+import { decodeSlackEntities } from './relay.js';
 
 export type XmppMention = {
   begin: number;
@@ -66,21 +67,11 @@ const renderSlackMarkup = (markup: string, names: SlackNames): { text: string; j
 };
 
 export const slackToXmpp = (text: string, names: SlackNames): { body: string; mentions: XmppMention[] } => {
-  let body = '';
-  const mentions: XmppMention[] = [];
-  let cursor = 0;
-  for (const match of text.matchAll(SLACK_MARKUP)) {
-    body += decodeSlackEntities(text.slice(cursor, match.index));
-    const rendered = renderSlackMarkup(decodeSlackEntities(match[1]), names);
-    if (rendered.jid) {
-      const begin = codePointLength(body);
-      mentions.push({ begin, end: begin + codePointLength(rendered.text), jid: rendered.jid });
-    }
-    body += rendered.text;
-    cursor = match.index + match[0].length;
-  }
-  body += decodeSlackEntities(text.slice(cursor));
-  return { body, mentions };
+  const { body, mentions } = slackToXmppStyling(text, (markup, inCode) => {
+    const rendered = renderSlackMarkup(decodeSlackEntities(markup), names);
+    return inCode ? { text: rendered.text } : { text: rendered.text, mention: rendered.jid };
+  });
+  return { body, mentions: mentions.map(({ begin, end, id }) => ({ begin, end, jid: id })) };
 };
 
 type Span = { start: number; end: number; userId: string };
@@ -131,12 +122,12 @@ export const xmppToSlack = (
     }
   }
 
-  spans.sort((a, b) => a.start - b.start);
-  let text = '';
-  let cursor = 0;
-  for (const span of spans) {
-    text += `${escapeForSlack(body.slice(cursor, span.start))}<@${span.userId}>`;
-    cursor = span.end;
-  }
-  return text + escapeForSlack(body.slice(cursor));
+  return xmppToSlackMrkdwn(
+    body,
+    spans.map(({ start, end, userId }) => ({
+      begin: codePointLength(body.slice(0, start)),
+      end: codePointLength(body.slice(0, end)),
+      id: userId,
+    })),
+  );
 };

@@ -39,6 +39,33 @@ XMPP to Slack, a Slack person becomes a real Slack mention when the message:
 
 The bridge knows a Slack person's nick in a room once they have spoken there since it started. Everything else, including `@here` and `@channel`, stays plain text, so XMPP users can't notify the whole Slack channel.
 
+Nothing inside code becomes a mention, channel or link, in either direction.
+
+## Formatting
+
+Slack mrkdwn and XMPP [Message Styling (XEP-0393)](https://xmpp.org/extensions/xep-0393.html) use the same markers, so most formatting passes through unchanged:
+
+| Slack                            | XMPP                                                       |
+| -------------------------------- | ---------------------------------------------------------- |
+| `*bold*`                         | `*bold*`                                                   |
+| `_italic_`                       | `_italic_`                                                 |
+| `~strike~`                       | `~strike~`                                                 |
+| `` `code` ``                     | `` `code` ``                                               |
+| ` ```code``` `, fences anywhere  | ` ``` ` on its own line, the code, then ` ``` ` on its own |
+| `> quote`, `>>> rest of message` | `> quote` on each line                                     |
+| `:tada:`                         | 🎉. Custom and unknown emoji stay `:name:`                 |
+
+Where the two sides disagree about whether text is styled, the bridge makes the receiving side show what the sender saw:
+
+- Slack styles a span after punctuation, as in `(*bold*)`. XMPP only starts a span at the start of a line, after a space, or right after another opening marker. Such a span reaches XMPP with its markers as plain text.
+- XMPP lets a word continue right after a closing marker (`*bold*er`). Slack does not. Such a span reaches Slack with its markers as plain text.
+- Text one side shows plainly but the other would style is altered as little as possible, because neither side has an escape character. Going to XMPP, the bridge puts an invisible word joiner (U+2060) before the marker that would open a span (`_snake_case_` stays plain). Going to Slack, that marker becomes a look-alike character (`∗ ˍ ∼ ˋ`), and triple backticks get word joiners so they don't open a code block.
+- Neither side styles across lines or inside code.
+- Slack quotes don't nest. Deeper XMPP quote levels show as `>` inside a Slack quote, and a Slack quote line that starts with `>` doesn't become a nested XMPP quote.
+- Text after the opening ` ``` ` of an XMPP code block (a language hint) is dropped. A code block without a closing ` ``` ` ends with the message, as in XMPP.
+
+XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -114,6 +141,7 @@ nix build      # the package, as naboo runs it
 - `bridge/state-store.ts`: the state file.
 - `bridge/relay.ts`: which messages to relay.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
+- `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
 
@@ -123,3 +151,4 @@ nix build      # the package, as naboo runs it
 - Threads: thread replies stay in Slack unless they are also sent to the channel.
 - Edits, deletes and reactions are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.
+- Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

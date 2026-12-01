@@ -30,7 +30,8 @@
   "dependencies": {
     "@slack/bolt": "^5.1.0",
     "@xmpp/component": "^0.14.0",
-    "dotenv": "~18.0.9"
+    "dotenv": "~18.0.9",
+    "gemoji": "^8.1.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
