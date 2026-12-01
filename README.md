@@ -71,7 +71,9 @@ XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
 - In XMPP, each Slack person's avatar is their Slack profile picture. The bridge answers vCard requests ([XEP-0054](https://xmpp.org/extensions/xep-0054.html)) for their address with their display name and picture, and announces the picture's hash in their room presence ([XEP-0153](https://xmpp.org/extensions/xep-0153.html)), so clients know to fetch it.
 - The bridge knows a person once they have spoken since it started. Until then, their vCard is empty.
 - A vCard request to a person's room nick reaches the bridge too: ejabberd sends it on to their address, whatever the room's "allow queries to users" setting.
-- In Slack, messages from XMPP show the app icon.
+- In Slack, a message from XMPP shows the sender's XMPP avatar when `XMPP_AVATAR_URL_BASE` and `XMPP_AVATAR_DOMAINS` are set. The bridge sets the message's `icon_url` to `<XMPP_AVATAR_URL_BASE>/<sender's bare JID>?h=<photo hash>`, so the XMPP server must serve each account's vCard photo at that URL over public HTTPS. Slack fetches it, and the hash makes Slack fetch it again when the avatar changes.
+- The bridge learns each sender's real JID from the room's presence, which it only sees where it is a moderator, as in the rooms it created, or where the room shows real JIDs to everyone. In a room it only joined, such as `XMPP_ROOM`, senders usually keep the app icon. It learns the photo hash from the same presence ([XEP-0153](https://xmpp.org/extensions/xep-0153.html)).
+- Otherwise, and for senders whose domain is not in `XMPP_AVATAR_DOMAINS` or who have no avatar, messages from XMPP show the app icon.
 
 ## Which channels are bridged
 
@@ -115,19 +117,21 @@ The bridges are saved in a JSON state file, keyed by Slack channel ID. If the fi
 
 3. Put the variables below in `.env`. `slack run` supplies the two Slack tokens itself.
 
-| Variable                       | Example                                                                                |
-| ------------------------------ | -------------------------------------------------------------------------------------- |
-| `SLACK_BOT_TOKEN`              | `xoxb-…` (only for `pnpm start`)                                                       |
-| `SLACK_APP_TOKEN`              | `xapp-…`, scope `connections:write` (only for `pnpm start`)                            |
-| `XMPP_COMPONENT_SERVICE`       | `xmpp://127.0.0.1:5347` (default)                                                      |
-| `XMPP_COMPONENT_DOMAIN`        | `user.chat.example.org`                                                                |
-| `XMPP_COMPONENT_PASSWORD_FILE` | Default: the systemd credential `component-password`. Or set `XMPP_COMPONENT_PASSWORD` |
-| `XMPP_NICK`                    | `slack` (default), the bridge's own nick in each room                                  |
-| `XMPP_MUC_SERVICE`             | `muc.chat.example.org`                                                                 |
-| `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                          |
-| `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                          |
-| `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                   |
-| `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it       |
+| Variable                       | Example                                                                                    |
+| ------------------------------ | ------------------------------------------------------------------------------------------ |
+| `SLACK_BOT_TOKEN`              | `xoxb-…` (only for `pnpm start`)                                                           |
+| `SLACK_APP_TOKEN`              | `xapp-…`, scope `connections:write` (only for `pnpm start`)                                |
+| `XMPP_COMPONENT_SERVICE`       | `xmpp://127.0.0.1:5347` (default)                                                          |
+| `XMPP_COMPONENT_DOMAIN`        | `user.chat.example.org`                                                                    |
+| `XMPP_COMPONENT_PASSWORD_FILE` | Default: the systemd credential `component-password`. Or set `XMPP_COMPONENT_PASSWORD`     |
+| `XMPP_NICK`                    | `slack` (default), the bridge's own nick in each room                                      |
+| `XMPP_MUC_SERVICE`             | `muc.chat.example.org`                                                                     |
+| `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                              |
+| `XMPP_AVATAR_URL_BASE`         | Optional. `https://chat.example.org/avatar`; serves `/<bare JID>` as that account's avatar |
+| `XMPP_AVATAR_DOMAINS`          | Optional. `chat.example.org`; senders from these domains get their avatar in Slack         |
+| `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                              |
+| `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                       |
+| `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it           |
 
 ## Run
 

@@ -47,6 +47,27 @@ describe('readBridgeConfig', () => {
     assert.equal(config.xmpp.password, 'secret');
   });
 
+  it('links XMPP avatars only for the listed domains', () => {
+    const config = readBridgeConfig({
+      ...BASE,
+      XMPP_AVATAR_URL_BASE: 'https://chat.example.org/avatar/',
+      XMPP_AVATAR_DOMAINS: 'Chat.example.org, other.example.org',
+    });
+    assert.deepEqual(config.avatarLinks, {
+      urlBase: 'https://chat.example.org/avatar',
+      domains: new Set(['chat.example.org', 'other.example.org']),
+    });
+  });
+
+  it('leaves XMPP avatars off without both avatar variables', () => {
+    assert.equal(readBridgeConfig(BASE).avatarLinks, undefined);
+    assert.equal(
+      readBridgeConfig({ ...BASE, XMPP_AVATAR_URL_BASE: 'https://chat.example.org/avatar' }).avatarLinks,
+      undefined,
+    );
+    assert.equal(readBridgeConfig({ ...BASE, XMPP_AVATAR_DOMAINS: 'chat.example.org' }).avatarLinks, undefined);
+  });
+
   it('refuses half of the single-channel variables', () => {
     assert.throws(
       () => readBridgeConfig({ ...BASE, SLACK_BRIDGE_CHANNEL: 'C1' }),

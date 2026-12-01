@@ -4,6 +4,7 @@ import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
 import { xmppToSlack } from './bridge/mentions.js';
+import { avatarUrl } from './bridge/occupants.js';
 import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
@@ -32,7 +33,8 @@ const app = new App({
           return;
         }
         const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room));
-        await app.client.chat.postMessage({ channel, text, username: nick });
+        const iconUrl = avatarUrl(rooms.occupantAt(room, nick), config.avatarLinks);
+        await app.client.chat.postMessage({ channel, text, username: nick, ...(iconUrl ? { icon_url: iconUrl } : {}) });
       },
       app.logger,
     );

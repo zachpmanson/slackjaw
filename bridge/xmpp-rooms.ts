@@ -17,6 +17,7 @@ import {
   missingConfigFields,
   readJoinPresence,
 } from './muc-stanzas.js';
+import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './occupants.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
@@ -27,6 +28,7 @@ export type XmppRooms = {
   joinAs: (room: string, jid: string, nick: string, photoHash?: string) => Promise<JoinOutcome>;
   isPresent: (room: string, jid: string) => boolean;
   occupantsIn: (room: string) => ReadonlyMap<string, string>;
+  occupantAt: (room: string, nick: string) => Occupant | undefined;
   configure: (room: string, values: Record<string, string>) => Promise<void>;
   grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
@@ -50,6 +52,7 @@ export const connectXmppRooms = async (
   const occupants = new Map<string, Map<string, string>>();
   const pendingJoins = new Map<string, (result: JoinResult) => void>();
   const photoHashes = new Map<string, string>();
+  const occupantDetails = new RoomOccupants();
   let wasOnline = false;
 
   const occupantsOf = (room: string) => {
@@ -116,6 +119,7 @@ export const connectXmppRooms = async (
       [...roomOccupants].map(([jid, nick]) => ({ room, jid, nick })),
     );
     occupants.clear();
+    occupantDetails.clear();
     for (const { room, jid, nick } of previous) {
       joinAs(room, jid, nick).catch((error) => logger.error(`Unable to rejoin XMPP room ${room} as ${jid}`, error));
     }
@@ -127,6 +131,11 @@ export const connectXmppRooms = async (
       const result = settle && readJoinPresence(stanza);
       if (settle && result) {
         settle(result);
+      }
+      const presence = to === bridgeJid ? readOccupantPresence(stanza) : null;
+      const isPuppet = presence?.kind === 'available' && !!presence.jid && domainOf(presence.jid) === config.domain;
+      if (presence && !isPuppet) {
+        occupantDetails.apply(presence);
       }
       return;
     }
@@ -155,6 +164,7 @@ export const connectXmppRooms = async (
     joinAs,
     isPresent: (room, jid) => occupants.get(room)?.has(jid) ?? false,
     occupantsIn: (room) => new Map(occupants.get(room) ?? []),
+    occupantAt: (room, nick) => occupantDetails.at(room, nick),
     configure: async (room, values) => {
       const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(bridgeJid, room)));
       if (!form) {
@@ -174,6 +184,7 @@ export const connectXmppRooms = async (
     leave: async (room) => {
       const roomOccupants = occupants.get(room) ?? new Map([[bridgeJid, config.nick]]);
       occupants.delete(room);
+      occupantDetails.forget(room);
       for (const [jid, nick] of roomOccupants) {
         await xmpp.send(leavePresence(jid, room, nick));
       }
