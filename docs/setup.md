@@ -53,6 +53,29 @@
 | `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it            |
 | `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack            |
 | `SLACK_NO_BROADCAST_CHANNELS`  | Optional. `C0123,C0456`; channels where `@here` and `@channel` from XMPP stay plain text    |
+| `SLACKJAW_ADDRESS_COMMANDS`    | Optional. `/slippy=slippy@chat.example.org,/fox=fox@chat.example.org`; see below            |
+
+## Slash commands for XMPP addresses
+
+`SLACKJAW_ADDRESS_COMMANDS` gives XMPP addresses a Slack slash command each, as comma-separated `/command=address` pairs ([how they behave](features.md#slash-commands-for-xmpp-addresses)). It is empty by default, and then the bridge handles no commands.
+
+- Each address must be a bare address on an `XMPP_DIRECT_MESSAGE_DOMAINS` domain. The bridge refuses to start otherwise.
+- The repository's [manifest.json](../manifest.json) has the `commands` scope but no commands, because which commands exist is up to each deployment. For every command, add a matching entry to your own Slack app, under Slash Commands or in its manifest, then reinstall the app:
+
+  ```json
+  "features": {
+    "slash_commands": [
+      {
+        "command": "/slippy",
+        "description": "Message slippy on XMPP",
+        "usage_hint": "[message]",
+        "should_escape": false
+      }
+    ]
+  }
+  ```
+
+  The commands in Slack and in `SLACKJAW_ADDRESS_COMMANDS` must match. Slack doesn't send a command it doesn't know, and the bridge ignores a command it isn't configured for. With Socket Mode, no request URL is needed.
 
 ## Run
 

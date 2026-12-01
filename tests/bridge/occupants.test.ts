@@ -152,6 +152,22 @@ describe('RoomOccupants', () => {
     assert.deepEqual(occupants.addressesIn('other@muc.slack.example.org', new Set()), []);
   });
 
+  it("maps each person's nick in a room to their address, leaving out the bridge's own nicks", () => {
+    const occupants = tracked(
+      presence('Slippy', { jid: 'slippy@chat.example.org/bot' }),
+      presence('guest'),
+      presence('slack'),
+      presence('Alice', { jid: 'alice@user.slack.example.org/slackjaw' }),
+    );
+    assert.deepEqual(
+      occupants.addressesByNickIn(ROOM.toUpperCase(), new Set(['slack', 'Alice'])),
+      new Map([
+        ['Slippy', 'slippy@chat.example.org'],
+        ['guest', `${ROOM}/guest`],
+      ]),
+    );
+  });
+
   it('forgets a room the bridge left', () => {
     const occupants = tracked(presence('Zach', { jid: 'zach@chat.example.org', photo: HASH }));
     occupants.forget(ROOM.toUpperCase());

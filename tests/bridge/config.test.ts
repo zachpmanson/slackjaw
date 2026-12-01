@@ -145,6 +145,20 @@ describe('readBridgeConfig', () => {
     );
   });
 
+  it('reads the address commands, checked against the direct message domains', () => {
+    assert.deepEqual(readBridgeConfig(BASE).addressCommands, []);
+    const config = readBridgeConfig({
+      ...BASE,
+      XMPP_DIRECT_MESSAGE_DOMAINS: 'chat.example.org',
+      SLACKJAW_ADDRESS_COMMANDS: '/slippy=slippy@chat.example.org',
+    });
+    assert.deepEqual(config.addressCommands, [{ command: '/slippy', address: 'slippy@chat.example.org' }]);
+    assert.throws(
+      () => readBridgeConfig({ ...BASE, SLACKJAW_ADDRESS_COMMANDS: '/slippy=slippy@chat.example.org' }),
+      /XMPP_DIRECT_MESSAGE_DOMAINS/,
+    );
+  });
+
   it('reads the catch-up limits', () => {
     const config = readBridgeConfig({ ...BASE, SLACKJAW_CATCH_UP_HOURS: '1.5', SLACKJAW_CATCH_UP_MESSAGES: '0' });
     assert.deepEqual(config.catchUp, { maxAgeMs: 5_400_000, maxMessages: 0 });

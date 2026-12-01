@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { type AddressCommand, readAddressCommands } from './address-commands.js';
 import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
 import type { AvatarLinks } from './occupants.js';
@@ -41,6 +42,7 @@ export type BridgeConfig = {
   avatarLinks?: AvatarLinks;
   legacyBridge?: LegacyBridge;
   mentions: MentionConfig;
+  addressCommands: AddressCommand[];
 };
 
 export type MentionConfig = {
@@ -165,6 +167,7 @@ const readDirectMessageConfig = (env: Env): DirectMessageConfig => {
 
 export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
   const domain = requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase();
+  const directMessages = readDirectMessageConfig(env);
   return {
     xmpp: {
       service: env.XMPP_COMPONENT_SERVICE || 'xmpp://127.0.0.1:5347',
@@ -176,12 +179,13 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     },
     files: readFileConfig(env, domain),
     stateFile: readStateFile(env),
-    directMessages: readDirectMessageConfig(env),
+    directMessages,
     messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
     positionsFile: join(dirname(readStateFile(env)), 'catch-up.json'),
     catchUp: readCatchUp(env),
     avatarLinks: readAvatarLinks(env),
     legacyBridge: readLegacyBridge(env),
     mentions: readMentionConfig(env),
+    addressCommands: readAddressCommands(env.SLACKJAW_ADDRESS_COMMANDS, directMessages.allowedDomains),
   };
 };

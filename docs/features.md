@@ -26,7 +26,9 @@ Slack to XMPP:
 | `@eng` (user group)              | `@eng`, with a reference to each member of the group whose Slack person is in the room                                          |
 | a link with a label              | `label (https://…)`                                                                                                             |
 | a date (`<!date^…>`)             | the date in `SLACKJAW_TIME_ZONE`, such as `Tuesday, February 18th, 2014 6:39 AM`                                                |
+| typed `@slippy` or `slippy:`     | unchanged, with a reference to `slippy`'s address when someone on XMPP is in the room under that nick                           |
 
+- People on XMPP aren't Slack accounts, so Slack never offers them in its `@` list and a typed `@slippy` arrives as plain text. The bridge matches `@` and a nick anywhere, and a nick followed by `:` or `,` at the start of the message, against the nicks of the people on XMPP in that room, ignoring case, longest nick first. Slack people's nicks are never matched this way. The text stays as typed.
 - A reference points at the person's real address where the bridge can see it, and at their room address (`room@muc/nick`) where it can't. Clients that read references highlight the message for them.
 - Dates support all of Slack's tokens: `{date_num}`, `{date}`, `{date_short}`, `{date_long}`, their `_pretty` forms (`today`, `yesterday`, `tomorrow`), `{time}`, `{time_secs}` and `{ago}`. A date with any other token shows Slack's fallback text. A date with a link is followed by the link, like a labelled link.
 
@@ -132,6 +134,16 @@ XMPP to Slack:
 - Chat states, receipts, errors and messages without a body or an out-of-band link are ignored, as are slackjaw's own posts.
 - Files go both ways, as in rooms (see [Files](#files)). XMPP to Slack: a file link on one of `XMPP_FILE_URL_HOSTS` is uploaded into the person's DM with `File from <sender's address>`, or `<sender's address>: <caption>`, as its comment; other links are posted as a message. Slack to XMPP: each file a person sends in their DM with slackjaw is uploaded with HTTP File Upload, asking for the slot as their address, and sent to their XMPP partner as a chat message with an out-of-band link, after the message text. Files over `SLACKJAW_MAX_FILE_MB` or that fail go as their name and size.
 - Who each Slack person last talked to is saved in `direct-messages.json`, next to the state file.
+
+## Slash commands for XMPP addresses
+
+A deployment can give XMPP addresses, such as bots, a Slack slash command each, with `SLACKJAW_ADDRESS_COMMANDS` (see [Setup](setup.md#slash-commands-for-xmpp-addresses)). None are set up by default. With `/slippy` set to `slippy@chat.example.org`:
+
+- `/slippy hi` in a bridged channel shows in the channel as the person's message, under their name and picture, as `slippy: hi` (Slack doesn't show a slash command's text). Their puppet says the same in the room, with a [XEP-0372](https://xmpp.org/extensions/xep-0372.html) reference to `slippy@chat.example.org` on the leading nick, so bots that only read the body see they are addressed too. The nick is the address's nick in the room, or else its localpart. The message is remembered like any other (see [Message IDs](#message-ids)), so replies and reactions to it work.
+- `/slippy hi` in a DM with slackjaw, or in a channel that isn't bridged, goes to `slippy@chat.example.org` as a direct message from the person's address, and shows as `slippy@chat.example.org: hi` in their DM with slackjaw. The reply comes back in that DM (see [Direct messages](#direct-messages)). In a channel that isn't bridged, only the person sees a short note saying where the reply will appear.
+- `/slippy` with no text only shows the person which address it reaches, and whether that address is in this channel's room.
+- If sending fails, only the person sees that it did.
+- The bridge acknowledges each command at once and sends it after, within Slack's three seconds.
 
 ## Which channels are bridged
 

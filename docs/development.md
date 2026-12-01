@@ -31,6 +31,8 @@
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
 - `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
+- `bridge/address-commands.ts` and `listeners/commands/`: the configured slash commands for XMPP addresses.
+- `bridge/typed-nicks.ts`: typed `@nick` and `nick:` of people on XMPP in Slack messages.
 - `assets/icon.png`: the Slack app icon.
 
 ## Not done yet

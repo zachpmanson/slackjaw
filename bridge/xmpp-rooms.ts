@@ -51,6 +51,7 @@ export type XmppRooms = {
   occupantsIn: (room: string) => ReadonlyMap<string, string>;
   occupantAt: (room: string, nick: string) => Occupant | undefined;
   peopleIn: (room: string) => string[];
+  peopleByNickIn: (room: string) => ReadonlyMap<string, string>;
   configure: (room: string, values: Record<string, string>) => Promise<boolean>;
   grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
@@ -288,6 +289,7 @@ export const connectXmppRooms = async (
     occupantsIn: (room) => new Map(occupants.get(room) ?? []),
     occupantAt: (room, nick) => occupantDetails.at(room, nick),
     peopleIn: (room) => occupantDetails.addressesIn(room, new Set(occupants.get(room)?.values())),
+    peopleByNickIn: (room) => occupantDetails.addressesByNickIn(room, new Set(occupants.get(room)?.values())),
     configure: async (room, values) => {
       const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(bridgeJid, room)));
       if (!form) {

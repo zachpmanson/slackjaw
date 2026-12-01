@@ -300,6 +300,7 @@ const relayMention = async (text: string, user = 'U1') => {
     componentDomain: 'user.example.org',
     mentions: {
       peopleIn: (room) => (room === MENTION_ROOM ? ['zach@chat.example.org', `${MENTION_ROOM}/guest`] : []),
+      peopleByNickIn: (room) => new Map(room === MENTION_ROOM ? [['Slippy', 'slippy@chat.example.org']] : []),
       userGroups: new UserGroups(async () => [{ id: 'S1', handle: 'eng', users: ['U2', 'U3'] }], silent),
       dates: { timeZone: 'UTC', now: () => new Date(0) },
     },
@@ -329,6 +330,18 @@ describe('relayToXmpp mentions', () => {
   it('references the group members who are in the room from a user group', async () => {
     assert.deepEqual(await relayMention('hi <!subteam^S1>'), [
       { body: 'hi @eng', mentions: [{ begin: 3, end: 7, jid: `alice@${DOMAIN}` }] },
+    ]);
+  });
+
+  it('references people on XMPP in the room from a typed @nick or a leading nick:', async () => {
+    assert.deepEqual(await relayMention('slippy: ping @Slippy, not `@slippy` or @alice'), [
+      {
+        body: 'slippy: ping @Slippy, not `@slippy` or @alice',
+        mentions: [
+          { begin: 0, end: 6, jid: 'slippy@chat.example.org' },
+          { begin: 13, end: 20, jid: 'slippy@chat.example.org' },
+        ],
+      },
     ]);
   });
 

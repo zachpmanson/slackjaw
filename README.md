@@ -9,6 +9,7 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 - One XMPP address per Slack person and per Slack bot, with their name and profile picture
 - XMPP senders' avatars shown on their messages in Slack
 - Mentions, `@here`/`@channel`, user groups, channel links and dates translated both ways
+- Typed `@nick` of people on XMPP in Slack, and optional slash commands that message XMPP addresses such as bots
 - Bold, italics, strikethrough, code, quotes and emoji translated both ways
 - Threads, as `<thread>` IDs and XEP-0461 replies
 - Reactions (XEP-0444)
