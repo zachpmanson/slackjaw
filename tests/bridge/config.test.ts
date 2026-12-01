@@ -91,6 +91,30 @@ describe('readBridgeConfig', () => {
     assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_TIME_ZONE: 'Perth' }), /SLACKJAW_TIME_ZONE/);
   });
 
+  it('caps files at 25 MB and finds the upload service on the parent of the component domain', () => {
+    const { files } = readBridgeConfig(BASE);
+    assert.equal(files.maxBytes, 25 * 1024 * 1024);
+    assert.deepEqual(files.upload, { discoverOn: 'slack.example.org' });
+    assert.deepEqual(files.urlHosts, new Set());
+  });
+
+  it('reads the file cap, upload service and file hosts', () => {
+    const { files } = readBridgeConfig({
+      ...BASE,
+      SLACKJAW_MAX_FILE_MB: '0.5',
+      XMPP_UPLOAD_SERVICE: 'Upload.slack.example.org',
+      XMPP_FILE_URL_HOSTS: 'Chat.example.org,slack.example.org',
+    });
+    assert.equal(files.maxBytes, 512 * 1024);
+    assert.deepEqual(files.upload, { service: 'upload.slack.example.org' });
+    assert.deepEqual(files.urlHosts, new Set(['chat.example.org', 'slack.example.org']));
+  });
+
+  it('refuses a file cap that is not a positive number', () => {
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_MAX_FILE_MB: 'lots' }), /SLACKJAW_MAX_FILE_MB/);
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_MAX_FILE_MB: '0' }), /SLACKJAW_MAX_FILE_MB/);
+  });
+
   it('refuses half of the single-channel variables', () => {
     assert.throws(
       () => readBridgeConfig({ ...BASE, SLACK_BRIDGE_CHANNEL: 'C1' }),

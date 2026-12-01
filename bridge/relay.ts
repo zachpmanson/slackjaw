@@ -1,6 +1,8 @@
 import type { Element } from '@xmpp/xml';
+import { readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
+import type { SlackFile } from './slack-files.js';
 import { readStanzaId } from './stanza-ids.js';
 
 export type BotIcons = {
@@ -21,6 +23,7 @@ export type SlackMessage = SlackMessageContent & {
   username?: string;
   icons?: BotIcons;
   bot_profile?: { name?: string; app_id?: string; icons?: BotIcons };
+  files?: SlackFile[];
 };
 
 export type OwnSlackIdentity = {
@@ -35,9 +38,10 @@ export type RoomMessage = {
   body: string;
   mentions: XmppMention[];
   stanzaId?: string;
+  oobUrl?: string;
 };
 
-const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast', 'bot_message']);
+const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast', 'bot_message', 'file_share']);
 
 export const isOwnSlackMessage = (message: SlackMessage, own: OwnSlackIdentity): boolean =>
   message.user === own.userId ||
@@ -54,7 +58,7 @@ export const shouldRelaySlackMessage = (message: SlackMessage, own: OwnSlackIden
   if (!message.user && !message.bot_id) {
     return false;
   }
-  return !!message.text || !!message.blocks?.length || !!message.attachments?.length;
+  return !!message.text || !!message.blocks?.length || !!message.attachments?.length || !!message.files?.length;
 };
 
 export const decodeSlackEntities = (text: string): string =>
@@ -100,5 +104,13 @@ export const readRoomMessage = (
     return null;
   }
   const stanzaId = readStanzaId(stanza, room);
-  return { room, nick, body, mentions: readMentions(stanza), ...(stanzaId ? { stanzaId } : {}) };
+  const oobUrl = readOobUrl(stanza);
+  return {
+    room,
+    nick,
+    body,
+    mentions: readMentions(stanza),
+    ...(stanzaId ? { stanzaId } : {}),
+    ...(oobUrl ? { oobUrl } : {}),
+  };
 };

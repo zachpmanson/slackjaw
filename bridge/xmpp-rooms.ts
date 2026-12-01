@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Logger } from '@slack/bolt';
 import { component } from '@xmpp/component';
+import type { Element } from '@xmpp/xml';
 import type { XmppConfig } from './config.js';
+import { fileMessage } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import {
   type Affiliation,
@@ -40,6 +42,8 @@ export type XmppRooms = {
   leave: (room: string) => Promise<void>;
   leaveAs: (room: string, jid: string) => Promise<void>;
   send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<string | undefined>;
+  sendFile: (room: string, from: string, url: string) => Promise<string | undefined>;
+  request: (iq: Element) => Promise<Element>;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   stop: () => Promise<void>;
 };
@@ -170,6 +174,30 @@ export const connectXmppRooms = async (
 
   await xmpp.start();
 
+  const sendTracked = (room: string, from: string, stanza: (id: string) => Element) =>
+    new Promise<string | undefined>((resolve, reject) => {
+      const id = randomUUID();
+      const timer = setTimeout(() => {
+        pendingReflections.delete(id);
+        logger.warn(`XMPP room ${room} did not reflect a message from ${from}`);
+        resolve(undefined);
+      }, REFLECTION_TIMEOUT_MS);
+      pendingReflections.set(id, {
+        room,
+        from,
+        settle: (stanzaId) => {
+          clearTimeout(timer);
+          pendingReflections.delete(id);
+          resolve(stanzaId);
+        },
+      });
+      xmpp.send(stanza(id)).catch((error) => {
+        clearTimeout(timer);
+        pendingReflections.delete(id);
+        reject(error);
+      });
+    });
+
   const grant = async (room: string, jid: string, affiliation: Affiliation) => {
     await xmpp.iqCaller.request(affiliationChange(bridgeJid, room, jid, affiliation));
   };
@@ -218,28 +246,9 @@ export const connectXmppRooms = async (
       await xmpp.send(leavePresence(jid, room, nick));
     },
     send: (room, from, body, mentions = []) =>
-      new Promise<string | undefined>((resolve, reject) => {
-        const id = randomUUID();
-        const timer = setTimeout(() => {
-          pendingReflections.delete(id);
-          logger.warn(`XMPP room ${room} did not reflect a message from ${from}`);
-          resolve(undefined);
-        }, REFLECTION_TIMEOUT_MS);
-        pendingReflections.set(id, {
-          room,
-          from,
-          settle: (stanzaId) => {
-            clearTimeout(timer);
-            pendingReflections.delete(id);
-            resolve(stanzaId);
-          },
-        });
-        xmpp.send(groupchatMessage(from, room, body, mentions, id)).catch((error) => {
-          clearTimeout(timer);
-          pendingReflections.delete(id);
-          reject(error);
-        });
-      }),
+      sendTracked(room, from, (id) => groupchatMessage(from, room, body, mentions, id)),
+    sendFile: (room, from, url) => sendTracked(room, from, (id) => fileMessage(from, room, url, id)),
+    request: (iq) => xmpp.iqCaller.request(iq),
     answerVcards: (profileOf) => {
       xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {
         const to = String(context.stanza.attrs.to ?? '');

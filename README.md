@@ -110,6 +110,22 @@ Many bots post Block Kit `blocks` or legacy `attachments`, with a `text` that is
 - The bridge learns each sender's real JID from the room's presence, which it only sees where it is a moderator, as in the rooms it created, or where the room shows real JIDs to everyone. In a room it only joined, such as `XMPP_ROOM`, senders usually keep the app icon. It learns the photo hash from the same presence ([XEP-0153](https://xmpp.org/extensions/xep-0153.html)).
 - Otherwise, and for senders whose domain is not in `XMPP_AVATAR_DOMAINS` or who have no avatar, messages from XMPP show the app icon.
 
+## Files
+
+Slack to XMPP:
+
+- Each file shared in a bridged channel is downloaded with the bot token and uploaded to the XMPP server's HTTP File Upload service ([XEP-0363](https://xmpp.org/extensions/xep-0363.html)), asking for the upload slot as the sender's address.
+- The message text goes first, then one message per file whose body is the file's link, with an out-of-band link ([XEP-0066](https://xmpp.org/extensions/xep-0066.html)) so clients show it inline.
+- A file over `SLACKJAW_MAX_FILE_MB` (default 25) is not downloaded. Its name and size go instead, as in `film.mov (40 MB, too large to bridge)`. A file that fails to download or upload goes as `report.pdf (3.1 MB, could not be bridged)`.
+- The upload service is `XMPP_UPLOAD_SERVICE`, or the one found by service discovery on the server above the component domain (`chat.example.org` for `user.chat.example.org`).
+- The XMPP server decides how long files live. Once it deletes one, the message still has its name in the link.
+
+XMPP to Slack:
+
+- A message with an out-of-band link, or a body that is only a link, to an `https://` URL on one of `XMPP_FILE_URL_HOSTS` is a file. The bridge downloads it, up to the same cap, and uploads it to the channel (`files.getUploadURLExternal` and `files.completeUploadExternal`) with `File from <nick>`, or `<nick>: <caption>`, as its comment.
+- The file shows as uploaded by the app, not under the sender's nick and avatar: Slack file uploads can't set those.
+- Links to other hosts, files over the cap and files that fail are posted as an ordinary message with the link.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -149,13 +165,15 @@ The bridge remembers which Slack message is which room message, so that later fe
 
 - Slack to XMPP: the bridge sends each message with an `<origin-id>`, and reads the room's ID from the copy the room sends back to the sender.
 - XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`.
+- A Slack message with files becomes several room messages. The pair uses the first one: the text, or the first file when there is no text.
+- Files sent from XMPP to Slack are not remembered yet, since a Slack file upload doesn't return the message's `ts`.
 - Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
 - The pairs are saved in `message-ids.json`, next to the state file. Each room keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
 
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
-2. On the XMPP server, add a component listener for the bridge's domain with a shared secret, and let that domain create rooms on the MUC service. For ejabberd:
+2. On the XMPP server, add a component listener for the bridge's domain with a shared secret, and let that domain create rooms on the MUC service and use HTTP File Upload. ejabberd's `mod_http_upload` only allows local users by default, and the component's addresses are not local users. For ejabberd:
 
    ```yaml
    listen:
@@ -173,27 +191,37 @@ The bridge remembers which Slack message is which room message, so that later fe
      muc_create:
        - allow: local
        - allow: slackjaw
+     upload:
+       - allow: local
+       - allow: slackjaw
+   modules:
+     mod_http_upload:
+       put_url: "https://@HOST@/upload"
+       access: upload
    ```
 
 3. Put the variables below in `.env`. `slack run` supplies the two Slack tokens itself.
 
-| Variable                       | Example                                                                                    |
-| ------------------------------ | ------------------------------------------------------------------------------------------ |
-| `SLACK_BOT_TOKEN`              | `xoxb-…` (only for `pnpm start`)                                                           |
-| `SLACK_APP_TOKEN`              | `xapp-…`, scope `connections:write` (only for `pnpm start`)                                |
-| `XMPP_COMPONENT_SERVICE`       | `xmpp://127.0.0.1:5347` (default)                                                          |
-| `XMPP_COMPONENT_DOMAIN`        | `user.chat.example.org`                                                                    |
-| `XMPP_COMPONENT_PASSWORD_FILE` | Default: the systemd credential `component-password`. Or set `XMPP_COMPONENT_PASSWORD`     |
-| `XMPP_NICK`                    | `slack` (default), the bridge's own nick in each room                                      |
-| `XMPP_MUC_SERVICE`             | `muc.chat.example.org`                                                                     |
-| `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                              |
-| `XMPP_AVATAR_URL_BASE`         | Optional. `https://chat.example.org/avatar`; serves `/<bare JID>` as that account's avatar |
-| `XMPP_AVATAR_DOMAINS`          | Optional. `chat.example.org`; senders from these domains get their avatar in Slack         |
-| `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                              |
-| `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                       |
-| `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it           |
-| `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack           |
-| `SLACK_NO_BROADCAST_CHANNELS`  | Optional. `C0123,C0456`; channels where `@here` and `@channel` from XMPP stay plain text   |
+| Variable                       | Example                                                                                     |
+| ------------------------------ | ------------------------------------------------------------------------------------------- |
+| `SLACK_BOT_TOKEN`              | `xoxb-…` (only for `pnpm start`)                                                            |
+| `SLACK_APP_TOKEN`              | `xapp-…`, scope `connections:write` (only for `pnpm start`)                                 |
+| `XMPP_COMPONENT_SERVICE`       | `xmpp://127.0.0.1:5347` (default)                                                           |
+| `XMPP_COMPONENT_DOMAIN`        | `user.chat.example.org`                                                                     |
+| `XMPP_COMPONENT_PASSWORD_FILE` | Default: the systemd credential `component-password`. Or set `XMPP_COMPONENT_PASSWORD`      |
+| `XMPP_NICK`                    | `slack` (default), the bridge's own nick in each room                                       |
+| `XMPP_MUC_SERVICE`             | `muc.chat.example.org`                                                                      |
+| `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                               |
+| `XMPP_AVATAR_URL_BASE`         | Optional. `https://chat.example.org/avatar`; serves `/<bare JID>` as that account's avatar  |
+| `XMPP_AVATAR_DOMAINS`          | Optional. `chat.example.org`; senders from these domains get their avatar in Slack          |
+| `SLACKJAW_MAX_FILE_MB`         | Optional. `25` (default), the largest file bridged in either direction                      |
+| `XMPP_UPLOAD_SERVICE`          | Optional. `upload.chat.example.org`; default: found by service discovery                    |
+| `XMPP_FILE_URL_HOSTS`          | Optional. `chat.example.org`; links to these hosts from XMPP are uploaded to Slack as files |
+| `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                               |
+| `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                        |
+| `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it            |
+| `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack            |
+| `SLACK_NO_BROADCAST_CHANNELS`  | Optional. `C0123,C0456`; channels where `@here` and `@channel` from XMPP stay plain text    |
 
 ## Run
 
@@ -220,6 +248,9 @@ nix build      # the package, as naboo runs it
 - `bridge/mentions.ts`: mentions, broadcasts, user groups, channels and links in both directions.
 - `bridge/slack-dates.ts`: Slack dates (`<!date^…>`) in the configured time zone.
 - `bridge/user-groups.ts`: the cached list of Slack user groups.
+- `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
+- `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
+- `bridge/downloads.ts`: size-capped downloads.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
@@ -227,7 +258,6 @@ nix build      # the package, as naboo runs it
 
 ## Not done yet
 
-- Files go to XMPP as raw text.
 - Threads: thread replies stay in Slack unless they are also sent to the channel.
 - Edits, deletes and reactions are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.
