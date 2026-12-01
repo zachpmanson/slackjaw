@@ -12,7 +12,7 @@ import { slackDirectory } from './bridge/slack-directory.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import registerListeners from './listeners/index.js';
-import { findSender } from './listeners/messages/relay-to-xmpp.js';
+import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
 
 const config = readBridgeConfig();
 
@@ -68,6 +68,7 @@ const app = new App({
     rooms.answerVcards((jid) =>
       puppetProfile(jid, {
         slackUserFor: (puppet) => puppets.slackUserFor(puppet),
+        slackBotFor: (puppet) => puppets.slackBotFor(puppet),
         findSender: (userId) => findSender(app.client, userId),
         avatars,
       }),
@@ -77,11 +78,8 @@ const app = new App({
     }
     await bridges.joinActiveRooms();
 
-    const { user_id: botUserId } = await app.client.auth.test();
-    if (!botUserId) {
-      throw new Error('Slack auth.test returned no bot user');
-    }
-    registerListeners(app, bridges, puppets, messageIds, botUserId);
+    const own = await findOwnIdentity(app.client);
+    registerListeners(app, { bridges, puppets, messageIds, own });
     await app.start();
     try {
       await reconcile(bridges, slackDirectory(app.client), app.logger);

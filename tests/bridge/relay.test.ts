@@ -14,25 +14,70 @@ const OWN_NICKS = new Map([
 const groupchat = (from: string, body: string, ...extra: ReturnType<typeof xml>[]) =>
   xml('message', { from, type: 'groupchat' }, xml('body', {}, body), ...extra);
 
+const OWN = { userId: 'USLACKJAW', botId: 'BSLACKJAW', appId: 'ASLACKJAW' };
+
 describe('shouldRelaySlackMessage', () => {
   it('relays a person posting', () => {
-    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi' }), true);
+    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi' }, OWN), true);
   });
 
-  it('skips bot posts, so the bridge never relays its own messages back', () => {
-    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, bot_id: 'B1', text: 'hi' }), false);
-  });
-
-  it('skips edits and deletes', () => {
+  it('never relays its own posts back, however they are marked', () => {
+    const own = { channel: CHANNEL, text: 'hi', subtype: 'bot_message', username: 'alice' };
+    assert.equal(shouldRelaySlackMessage({ ...own, bot_id: 'BSLACKJAW' }, OWN), false);
+    assert.equal(shouldRelaySlackMessage({ ...own, bot_id: 'BOTHER', app_id: 'ASLACKJAW' }, OWN), false);
     assert.equal(
-      shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'message_changed' }),
+      shouldRelaySlackMessage(
+        { ...own, bot_id: 'BOTHER', bot_profile: { name: 'slackjaw', app_id: 'ASLACKJAW' } },
+        OWN,
+      ),
+      false,
+    );
+    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'USLACKJAW', text: 'hi' }, OWN), false);
+  });
+
+  it('relays other bots, from apps and from incoming webhooks', () => {
+    assert.equal(
+      shouldRelaySlackMessage(
+        { channel: CHANNEL, user: 'UGITHUB', bot_id: 'BGITHUB', app_id: 'AGITHUB', text: 'hi' },
+        OWN,
+      ),
+      true,
+    );
+    assert.equal(
+      shouldRelaySlackMessage(
+        { channel: CHANNEL, subtype: 'bot_message', bot_id: 'BHOOK', username: 'CI', text: 'hi' },
+        OWN,
+      ),
+      true,
+    );
+  });
+
+  it('relays a bot post whose content is only blocks or attachments', () => {
+    assert.equal(
+      shouldRelaySlackMessage({ channel: CHANNEL, bot_id: 'BJIRA', text: '', attachments: [{ fallback: 'x' }] }, OWN),
+      true,
+    );
+    assert.equal(
+      shouldRelaySlackMessage({ channel: CHANNEL, bot_id: 'BJIRA', blocks: [{ type: 'section' }] }, OWN),
+      true,
+    );
+    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, bot_id: 'BJIRA', text: '' }, OWN), false);
+  });
+
+  it('skips edits and deletes, from people and bots', () => {
+    assert.equal(
+      shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'message_changed' }, OWN),
+      false,
+    );
+    assert.equal(
+      shouldRelaySlackMessage({ channel: CHANNEL, bot_id: 'B1', text: 'hi', subtype: 'message_deleted' }, OWN),
       false,
     );
   });
 
   it('relays thread replies sent to the channel', () => {
     assert.equal(
-      shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'thread_broadcast' }),
+      shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'thread_broadcast' }, OWN),
       true,
     );
   });

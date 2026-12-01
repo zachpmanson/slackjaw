@@ -207,3 +207,27 @@ describe('Puppets avatars', () => {
     assert.ok(rooms.calls.includes(`send zach@${DOMAIN}/slackjaw: hi`));
   });
 });
+
+describe('bot puppets', () => {
+  const github = { userId: 'B0GITHUB', botId: 'B0GITHUB', displayName: 'GitHub' };
+
+  it('gives each bot its own address from its bot ID, so renames keep the address', () => {
+    assert.equal(puppetLocalpart(github), 'bot-b0github');
+    assert.equal(puppetLocalpart({ ...github, displayName: 'GitHub Enterprise' }), 'bot-b0github');
+    assert.equal(puppetNick(github), 'GitHub');
+  });
+
+  it('speaks as the bot under its name, without passing for a Slack person', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, github, 'PR opened');
+    assert.deepEqual(rooms.calls, [
+      `grant member bot-b0github@${DOMAIN}`,
+      `join bot-b0github@${DOMAIN}/slackjaw as GitHub`,
+      `send bot-b0github@${DOMAIN}/slackjaw: PR opened`,
+    ]);
+    assert.equal(puppets.slackUserFor(`bot-b0github@${DOMAIN}`), undefined);
+    assert.equal(puppets.slackUsersIn(ROOM).byNick.size, 0);
+    assert.deepEqual(puppets.slackBotFor(`bot-b0github@${DOMAIN}/slackjaw`), github);
+  });
+});

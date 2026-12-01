@@ -3,12 +3,28 @@ import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { Bridges } from '../../bridge/bridges.js';
 import { type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
 import type { MessageIds } from '../../bridge/message-ids.js';
+import { slackMessageText } from '../../bridge/message-text.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
-import { type SlackMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
+import {
+  type BotIcons,
+  type OwnSlackIdentity,
+  type SlackMessage,
+  shouldRelaySlackMessage,
+} from '../../bridge/relay.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
 
+export type RelayContext = {
+  bridges: Pick<Bridges, 'roomFor'>;
+  puppets: Puppets;
+  messageIds: Pick<MessageIds, 'record'>;
+  own: OwnSlackIdentity;
+};
+
+type BotInfo = { name?: string; appId?: string; avatarUrl?: string };
+
 const senders = new Map<string, SlackSender>();
+const bots = new Map<string, BotInfo>();
 const channelNames = new Map<string, string>();
 
 export const findSender = async (client: SlackClient, userId: string): Promise<SlackSender> => {
@@ -25,6 +41,41 @@ export const findSender = async (client: SlackClient, userId: string): Promise<S
   };
   senders.set(userId, sender);
   return sender;
+};
+
+const botIconUrl = (icons?: BotIcons): string | undefined =>
+  icons?.image_72 || icons?.image_48 || icons?.icon_url || icons?.image_36 || undefined;
+
+const findBot = async (client: SlackClient, botId: string): Promise<BotInfo> => {
+  const known = bots.get(botId);
+  if (known) {
+    return known;
+  }
+  const { bot } = await client.bots.info({ bot: botId });
+  const info = { name: bot?.name, appId: bot?.app_id, avatarUrl: botIconUrl(bot?.icons) };
+  bots.set(botId, info);
+  return info;
+};
+
+export const findBotSender = async (client: SlackClient, message: SlackMessage): Promise<SlackSender> => {
+  const botId = message.bot_id as string;
+  let name = message.username?.trim() || message.bot_profile?.name;
+  let avatarUrl = botIconUrl(message.icons) ?? botIconUrl(message.bot_profile?.icons);
+  if (!name || !avatarUrl) {
+    const info = await settled(findBot(client, botId));
+    name ||= info?.name;
+    avatarUrl ||= info?.avatarUrl;
+  }
+  return { userId: botId, botId, displayName: name, avatarUrl };
+};
+
+export const findOwnIdentity = async (client: SlackClient): Promise<OwnSlackIdentity> => {
+  const { user_id: userId, bot_id: botId } = await client.auth.test();
+  if (!userId) {
+    throw new Error('Slack auth.test returned no bot user');
+  }
+  const appId = botId ? (await settled(findBot(client, botId)))?.appId : undefined;
+  return { userId, botId, appId };
 };
 
 const findChannelName = async (client: SlackClient, channelId: string): Promise<string | undefined> => {
@@ -56,16 +107,21 @@ export const forgetChannelName = (channelId: string) => {
 };
 
 export const relayToXmpp =
-  (bridges: Bridges, puppets: Puppets, messageIds: Pick<MessageIds, 'record'>) =>
+  ({ bridges, puppets, messageIds, own }: RelayContext) =>
   async ({ message, client, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
     const slackMessage = message as SlackMessage;
     const room = bridges.roomFor(slackMessage.channel);
-    if (!room || !shouldRelaySlackMessage(slackMessage)) {
+    if (!room || !shouldRelaySlackMessage(slackMessage, own)) {
       return;
     }
     try {
-      const text = slackMessage.text as string;
-      const sender = await findSender(client, slackMessage.user as string);
+      const text = slackMessageText(slackMessage);
+      if (!text) {
+        return;
+      }
+      const sender = slackMessage.bot_id
+        ? await findBotSender(client, slackMessage)
+        : await findSender(client, slackMessage.user as string);
       const ids = slackMentionIds(text);
       const users = new Map<string, MentionedUser>();
       for (const userId of ids.users) {
