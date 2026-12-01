@@ -28,6 +28,7 @@ import {
 } from '../../bridge/threads.js';
 import { markTypedNicks } from '../../bridge/typed-nicks.js';
 import type { UserGroups } from '../../bridge/user-groups.js';
+import type { XmppFormat } from '../../bridge/xmpp-format.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
 
@@ -36,6 +37,7 @@ export type MentionContext = {
   peopleByNickIn?: (room: string) => ReadonlyMap<string, string>;
   userGroups: UserGroups;
   dates: DateSettings;
+  format?: XmppFormat;
 };
 
 export type FileBridging = {
@@ -151,6 +153,7 @@ const fetchRoot = async (
   room: string,
   channel: string,
   ts: string,
+  format: XmppFormat | undefined,
 ): Promise<ThreadRoot | undefined> => {
   const { messages } = await client.conversations.replies({ channel, ts, limit: 1, inclusive: true });
   const root: SlackRootMessage | undefined = messages?.[0];
@@ -161,14 +164,20 @@ const fetchRoot = async (
     root.user && !root.bot_id
       ? puppets.nickIn(room, await findSender(client, root.user))
       : (root.username ?? root.bot_profile?.name);
-  return nick ? { nick, text: slackToXmpp(root.text, NO_NAMES).body } : undefined;
+  return nick ? { nick, text: slackToXmpp(root.text, { ...NO_NAMES, format }).body } : undefined;
 };
 
 const threaded = async (
   text: Omit<ThreadedText, 'extra'>,
   slackMessage: SlackMessage,
   room: string,
-  context: { client: SlackClient; puppets: Puppets; messageIds: Pick<MessageIds, 'bySlack'>; roots: ThreadRoots },
+  context: {
+    client: SlackClient;
+    puppets: Puppets;
+    messageIds: Pick<MessageIds, 'bySlack'>;
+    roots: ThreadRoots;
+    format?: XmppFormat;
+  },
 ): Promise<ThreadedText> => {
   const thread = threadOf(slackMessage);
   const withThread = { ...text, extra: thread ? [threadElement(thread)] : [] };
@@ -179,7 +188,7 @@ const threaded = async (
   }
   const root = await settled(
     context.roots.find(slackMessage.channel, rootTs, () =>
-      fetchRoot(context.client, context.puppets, room, slackMessage.channel, rootTs),
+      fetchRoot(context.client, context.puppets, room, slackMessage.channel, rootTs, context.format),
     ),
   );
   return root ? withReply(withThread, { room, stanzaId: rootIds.stanzaId, root }) : withThread;
@@ -246,12 +255,14 @@ const relayText = async (
     groups,
     occupants,
     dates: mentionContext.dates,
+    format: mentionContext.format,
   });
   const { body, mentions, extra } = await threaded(converted, slackMessage, room, {
     client,
     puppets,
     messageIds,
     roots,
+    format: mentionContext.format,
   });
   const stanzaId = await puppets.speak(room, sender, body, mentions, [...extra, ...delayed]);
   if (!rootOfReply(slackMessage) && slackMessage.ts) {

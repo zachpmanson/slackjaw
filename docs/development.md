@@ -28,6 +28,7 @@
 - `bridge/mam-stanzas.ts` and `bridge/slack-history.ts`: reading the room archive and the Slack history.
 - `bridge/relay-to-slack.ts`: posting room messages to Slack.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
+- `bridge/markdown.ts` and `bridge/xmpp-format.ts`: reading and writing Markdown on the XMPP side, and the `SLACKJAW_XMPP_FORMAT` setting.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
 - `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.

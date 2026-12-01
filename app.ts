@@ -106,6 +106,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         download: downloadSlackFile(process.env.SLACK_BOT_TOKEN ?? '', config.files.maxBytes),
         upload: (from, file) => upload.upload(from, file),
       },
+      xmppFormat: config.xmppFormat,
       logger: app.logger,
     });
     rooms.answerDirectMessages((stanza) => directMessages.fromXmpp(stanza));
@@ -137,6 +138,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         peopleByNickIn: (room) => rooms.peopleByNickIn(room),
         userGroups,
         dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+        format: config.xmppFormat,
       },
       files: {
         maxBytes: config.files.maxBytes,
@@ -156,6 +158,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       broadcastsIn: (channel) => !config.mentions.plainBroadcastChannels.has(channel),
       userGroupHandles: () => userGroups.handles(),
       avatarLinks: config.avatarLinks,
+      xmppFormat: config.xmppFormat,
       logger: app.logger,
     });
     const catchUp = new CatchUp({
@@ -190,6 +193,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       allowedDomains: config.directMessages.allowedDomains,
       own,
       dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+      xmppFormat: config.xmppFormat,
     });
     commandListeners.register(app, config.addressCommands, {
       relay: relayContext,

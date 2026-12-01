@@ -94,7 +94,13 @@ const sayDirectly = async (
   }
   const text = command.text.trim();
   const sender = await findSender(client, command.user_id);
-  const { body, mentions } = await directMessageText(client, text, context.relay.componentDomain, context.dates);
+  const { body, mentions } = await directMessageText(
+    client,
+    text,
+    context.relay.componentDomain,
+    context.dates,
+    context.relay.mentions.format,
+  );
   const dm = await context.openDm(command.user_id);
   await client.chat.postMessage({ channel: dm, text: `${target.address}: ${text}`, ...asSlackUser(sender) });
   await context.directMessages.fromSlack(sender, target.address, body, mentions);

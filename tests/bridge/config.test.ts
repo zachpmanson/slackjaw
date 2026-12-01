@@ -89,6 +89,16 @@ describe('readBridgeConfig', () => {
     assert.deepEqual([...config.plainBroadcastChannels], ['C0123', 'C0456']);
   });
 
+  it('reads XMPP text as XEP-0393 styling unless told it is Markdown', () => {
+    assert.equal(readBridgeConfig(BASE).xmppFormat, 'styling');
+    assert.equal(readBridgeConfig({ ...BASE, SLACKJAW_XMPP_FORMAT: ' Markdown ' }).xmppFormat, 'markdown');
+    assert.equal(readBridgeConfig({ ...BASE, SLACKJAW_XMPP_FORMAT: '' }).xmppFormat, 'styling');
+  });
+
+  it('refuses an unknown XMPP text format', () => {
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_XMPP_FORMAT: 'html' }), /SLACKJAW_XMPP_FORMAT/);
+  });
+
   it('refuses an unknown time zone', () => {
     assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_TIME_ZONE: 'Perth' }), /SLACKJAW_TIME_ZONE/);
   });

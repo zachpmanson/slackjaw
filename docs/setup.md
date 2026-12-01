@@ -54,6 +54,7 @@
 | `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack            |
 | `SLACK_NO_BROADCAST_CHANNELS`  | Optional. `C0123,C0456`; channels where `@here` and `@channel` from XMPP stay plain text    |
 | `SLACKJAW_ADDRESS_COMMANDS`    | Optional. `/slippy=slippy@chat.example.org,/fox=fox@chat.example.org`; see below            |
+| `SLACKJAW_XMPP_FORMAT`         | `styling` (default, XEP-0393) or `markdown`; how XMPP messages write formatting             |
 
 ## Slash commands for XMPP addresses
 

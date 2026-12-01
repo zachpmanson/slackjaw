@@ -1,7 +1,9 @@
-import { slackToXmppStyling, xmppToSlackMrkdwn } from './formatting.js';
+import { slackToXmppText, stylingText, type XmppText, xmppToSlackMrkdwn } from './formatting.js';
+import { markdownText } from './markdown.js';
 import { decodeSlackEntities } from './relay.js';
 import { type DateSettings, formatSlackDate } from './slack-dates.js';
 import { readOccupantNick } from './typed-nicks.js';
+import type { XmppFormat } from './xmpp-format.js';
 
 export type XmppMention = {
   begin: number;
@@ -26,6 +28,7 @@ export type SlackNames = {
   groups?: ReadonlyMap<string, MentionedGroup>;
   occupants?: ReadonlyMap<string, string>;
   dates?: DateSettings;
+  format?: XmppFormat;
 };
 
 export type SlackTargets = {
@@ -36,6 +39,8 @@ export type SlackTargets = {
 const SLACK_MARKUP = /<([^<>]+)>/g;
 const BROADCASTS = new Set(['here', 'channel', 'everyone']);
 const SUBTEAM = 'subteam^';
+
+const XMPP_TEXT: Record<XmppFormat, XmppText> = { styling: stylingText, markdown: markdownText };
 
 const codePointLength = (text: string): number => Array.from(text).length;
 
@@ -96,7 +101,21 @@ const renderSlackCommand = (command: string, label: string | undefined, names: S
   return { text: label ?? command };
 };
 
-const renderSlackMarkup = (markup: string, names: SlackNames): RenderedSlackMarkup => {
+const balancedParentheses = (text: string): boolean => {
+  let depth = 0;
+  for (const character of text) {
+    depth += character === '(' ? 1 : character === ')' ? -1 : 0;
+    if (depth < 0) {
+      return false;
+    }
+  }
+  return depth === 0;
+};
+
+const markdownLink = (url: string, label: string): string | undefined =>
+  /[[\]\\\n]/.test(label) || /[\s<>]/.test(url) || !balancedParentheses(url) ? undefined : `[${label}](${url})`;
+
+const renderSlackMarkup = (markup: string, names: SlackNames, inCode: boolean): RenderedSlackMarkup => {
   const [target, label] = splitLabel(markup);
   if (target.startsWith('@')) {
     const user = names.users.get(target.slice(1));
@@ -113,19 +132,24 @@ const renderSlackMarkup = (markup: string, names: SlackNames): RenderedSlackMark
   if (label === undefined || label === target || `mailto:${label}` === target) {
     return { text: target };
   }
-  return { text: `${label} (${target})` };
+  const linked = names.format === 'markdown' && !inCode ? markdownLink(target, label) : undefined;
+  return { text: linked ?? `${label} (${target})` };
 };
 
 export const slackToXmpp = (text: string, names: SlackNames): { body: string; mentions: XmppMention[] } => {
   const referenced = new Map<string, readonly string[]>();
-  const { body, mentions } = slackToXmppStyling(text, (markup, inCode) => {
-    const rendered = renderSlackMarkup(decodeSlackEntities(markup), names);
-    if (inCode || !rendered.target || !rendered.jids?.length) {
-      return { text: rendered.text };
-    }
-    referenced.set(rendered.target, rendered.jids);
-    return { text: rendered.text, mention: rendered.target };
-  });
+  const { body, mentions } = slackToXmppText(
+    text,
+    (markup, inCode) => {
+      const rendered = renderSlackMarkup(decodeSlackEntities(markup), names, inCode);
+      if (inCode || !rendered.target || !rendered.jids?.length) {
+        return { text: rendered.text };
+      }
+      referenced.set(rendered.target, rendered.jids);
+      return { text: rendered.text, mention: rendered.target };
+    },
+    XMPP_TEXT[names.format ?? 'styling'],
+  );
   return {
     body,
     mentions: mentions.flatMap(({ begin, end, id }) =>
@@ -164,6 +188,7 @@ export const xmppToSlack = (
   references: XmppMention[],
   slackUsers: { byNick: ReadonlyMap<string, string>; byJid: ReadonlyMap<string, string> },
   targets: SlackTargets = { broadcasts: false, groups: new Map() },
+  format: XmppFormat = 'styling',
 ): string => {
   const spans: Span[] = [];
 
@@ -206,5 +231,6 @@ export const xmppToSlack = (
       end: codePointLength(body.slice(0, end)),
       id: markup,
     })),
+    XMPP_TEXT[format],
   );
 };

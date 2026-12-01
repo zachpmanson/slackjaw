@@ -5,6 +5,7 @@ import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
+import { readXmppFormat, type XmppFormat } from './xmpp-format.js';
 
 export type XmppConfig = {
   service: string;
@@ -43,6 +44,7 @@ export type BridgeConfig = {
   legacyBridge?: LegacyBridge;
   mentions: MentionConfig;
   addressCommands: AddressCommand[];
+  xmppFormat: XmppFormat;
 };
 
 export type MentionConfig = {
@@ -187,5 +189,6 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     legacyBridge: readLegacyBridge(env),
     mentions: readMentionConfig(env),
     addressCommands: readAddressCommands(env.SLACKJAW_ADDRESS_COMMANDS, directMessages.allowedDomains),
+    xmppFormat: readXmppFormat(env.SLACKJAW_XMPP_FORMAT),
   };
 };

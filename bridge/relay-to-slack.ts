@@ -6,6 +6,7 @@ import type { Puppets } from './puppets.js';
 import type { RoomMessage } from './relay.js';
 import { type SlackThreadLookup, slackThreadFor } from './threads.js';
 import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
+import type { XmppFormat } from './xmpp-format.js';
 import type { XmppRooms } from './xmpp-rooms.js';
 
 export type SlackPost = {
@@ -27,6 +28,7 @@ export type RelayToSlackDeps = {
   broadcastsIn: (channel: string) => boolean;
   userGroupHandles: () => Promise<ReadonlyMap<string, string>>;
   avatarLinks?: AvatarLinks;
+  xmppFormat?: XmppFormat;
   logger: BridgeLogger;
 };
 
@@ -63,7 +65,7 @@ export const relayToSlack =
       {
         ...deps.files,
         logger,
-        formatCaption: (caption) => xmppToSlack(caption, [], slackUsers),
+        formatCaption: (caption) => xmppToSlack(caption, [], slackUsers, undefined, deps.xmppFormat),
         ...(sentAt ? { labelComment: (comment: string) => withSentAt(comment, sentAt) } : {}),
       },
     );
@@ -82,10 +84,13 @@ export const relayToSlack =
       }
       return;
     }
-    const text = xmppToSlack(body, mentions, slackUsers, {
-      broadcasts: deps.broadcastsIn(channel),
-      groups: await deps.userGroupHandles(),
-    });
+    const text = xmppToSlack(
+      body,
+      mentions,
+      slackUsers,
+      { broadcasts: deps.broadcastsIn(channel), groups: await deps.userGroupHandles() },
+      deps.xmppFormat,
+    );
     const iconUrl = avatarUrl(rooms.occupantAt(room, nick), avatarLinks);
     const { ts } = await postMessage({
       channel,
