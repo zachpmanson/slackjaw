@@ -1,8 +1,12 @@
 import { App, LogLevel } from '@slack/bolt';
 import 'dotenv/config';
+import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
+import { reconcile } from './bridge/reconcile.js';
 import { escapeForSlack } from './bridge/relay.js';
-import { connectXmppRoom } from './bridge/xmpp-room.js';
+import { slackDirectory } from './bridge/slack-directory.js';
+import { createStateWriter, loadState } from './bridge/state-store.js';
+import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import registerListeners from './listeners/index.js';
 
 const config = readBridgeConfig();
@@ -16,22 +20,42 @@ const app = new App({
 
 (async () => {
   try {
-    const room = await connectXmppRoom(
+    const state = await loadState(config.stateFile);
+    const rooms = await connectXmppRooms(
       config.xmpp,
-      async ({ nick, body }) => {
-        await app.client.chat.postMessage({
-          channel: config.slackChannel,
-          text: escapeForSlack(body),
-          username: nick,
-        });
+      async ({ room, nick, body }) => {
+        const channel = bridges.channelFor(room);
+        if (!channel) {
+          return;
+        }
+        await app.client.chat.postMessage({ channel, text: escapeForSlack(body), username: nick });
       },
       app.logger,
     );
-    registerListeners(app, room, config.slackChannel);
+    const bridges = new Bridges(state, createStateWriter(config.stateFile), rooms, {
+      mucService: config.xmpp.mucService,
+      roomOwners: config.xmpp.roomOwners,
+      logger: app.logger,
+    });
+    if (config.legacyBridge) {
+      await bridges.adoptLegacy(config.legacyBridge);
+    }
+    await bridges.joinActiveRooms();
+
+    const { user_id: botUserId } = await app.client.auth.test();
+    if (!botUserId) {
+      throw new Error('Slack auth.test returned no bot user');
+    }
+    registerListeners(app, bridges, rooms, botUserId);
     await app.start();
-    app.logger.info(`Bridging Slack ${config.slackChannel} <-> XMPP ${config.xmpp.room}`);
+    try {
+      await reconcile(bridges, slackDirectory(app.client), app.logger);
+    } catch (error) {
+      app.logger.error('Unable to catch up with Slack channels; existing bridges keep running', error);
+    }
+    app.logger.info(`Bridging ${bridges.activeChannels().length} Slack channels to XMPP`);
   } catch (error) {
     app.logger.error('Unable to start bridge', error);
-    process.exitCode = 1;
+    process.exit(1);
   }
 })();

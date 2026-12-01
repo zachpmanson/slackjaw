@@ -1,0 +1,83 @@
+import { xml } from '@xmpp/client';
+import type { Element } from '@xmpp/xml';
+
+const MUC = 'http://jabber.org/protocol/muc';
+const MUC_USER = `${MUC}#user`;
+const MUC_OWNER = `${MUC}#owner`;
+const MUC_ADMIN = `${MUC}#admin`;
+const DATA_FORMS = 'jabber:x:data';
+const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
+
+export type JoinResult =
+  | { kind: 'joined' | 'created'; nick: string }
+  | { kind: 'conflict' }
+  | { kind: 'refused'; condition: string };
+
+export const bareJid = (jid: string): string => jid.split('/')[0].toLowerCase();
+
+export const joinPresence = (room: string, nick: string): Element =>
+  xml('presence', { to: `${room}/${nick}` }, xml('x', { xmlns: MUC }, xml('history', { maxstanzas: '0' })));
+
+export const leavePresence = (room: string, nick: string): Element =>
+  xml('presence', { to: `${room}/${nick}`, type: 'unavailable' });
+
+export const groupchatMessage = (room: string, body: string): Element =>
+  xml('message', { to: room, type: 'groupchat' }, xml('body', {}, body));
+
+export const configFormRequest = (room: string): Element =>
+  xml('iq', { type: 'get', to: room }, xml('query', { xmlns: MUC_OWNER }));
+
+export const findConfigForm = (response: Element): Element | undefined =>
+  response.getChild('query', MUC_OWNER)?.getChild('x', DATA_FORMS);
+
+const submittableFields = (form: Element): Element[] =>
+  form.getChildren('field').filter((field) => field.attrs.var && field.attrs.type !== 'fixed');
+
+export const missingConfigFields = (form: Element, values: Record<string, string>): string[] => {
+  const present = new Set(submittableFields(form).map((field) => String(field.attrs.var)));
+  return Object.keys(values).filter((name) => !present.has(name));
+};
+
+export const configFormSubmit = (room: string, form: Element, values: Record<string, string>): Element => {
+  const fields = submittableFields(form).map((field) => {
+    const name = String(field.attrs.var);
+    const override = values[name];
+    const current = field.getChildren('value').map((value) => value.text());
+    const submitted = override === undefined ? current : [override];
+    return xml('field', { var: name }, ...submitted.map((value) => xml('value', {}, value)));
+  });
+  return xml(
+    'iq',
+    { type: 'set', to: room },
+    xml('query', { xmlns: MUC_OWNER }, xml('x', { xmlns: DATA_FORMS, type: 'submit' }, ...fields)),
+  );
+};
+
+export const ownerAffiliation = (room: string, jid: string): Element =>
+  xml('iq', { type: 'set', to: room }, xml('query', { xmlns: MUC_ADMIN }, xml('item', { affiliation: 'owner', jid })));
+
+export const directInvite = (room: string, jid: string, reason: string): Element =>
+  xml('message', { to: jid }, xml('x', { xmlns: 'jabber:x:conference', jid: room, reason }));
+
+export const readJoinPresence = (stanza: Element): JoinResult | null => {
+  if (!stanza.is('presence')) {
+    return null;
+  }
+  if (stanza.attrs.type === 'error') {
+    const condition =
+      stanza.getChild('error')?.children.find((child): child is Element => {
+        return typeof child !== 'string' && child.attrs.xmlns === STANZA_ERRORS;
+      })?.name ?? 'unknown';
+    return condition === 'conflict' ? { kind: 'conflict' } : { kind: 'refused', condition };
+  }
+  if (stanza.attrs.type === 'unavailable') {
+    return null;
+  }
+  const codes = (stanza.getChild('x', MUC_USER)?.getChildren('status') ?? []).map((status) => status.attrs.code);
+  if (!codes.includes('110')) {
+    return null;
+  }
+  const from = String(stanza.attrs.from ?? '');
+  const nick = from.slice(from.indexOf('/') + 1);
+  return { kind: codes.includes('201') ? 'created' : 'joined', nick };
+};

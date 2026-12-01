@@ -1,0 +1,76 @@
+import type { App, Logger } from '@slack/bolt';
+import type { Bridges } from '../../bridge/bridges.js';
+
+type SlackClient = App['client'];
+
+const bridgeCurrentChannel = async (client: SlackClient, bridges: Bridges, channelId: string) => {
+  const { channel } = await client.conversations.info({ channel: channelId });
+  if (!channel?.id || !channel.name || channel.is_archived) {
+    return;
+  }
+  await bridges.ensureBridged({ id: channel.id, name: channel.name });
+};
+
+const logFailure = async (logger: Logger, action: string, task: () => Promise<void>) => {
+  try {
+    await task();
+  } catch (error) {
+    logger.error(`Unable to ${action}`, error);
+  }
+};
+
+const register = (app: App, bridges: Bridges, botUserId: string) => {
+  app.event('member_joined_channel', async ({ event, client, logger }) => {
+    if (event.user !== botUserId) {
+      return;
+    }
+    await logFailure(logger, `bridge ${event.channel}`, () => bridgeCurrentChannel(client, bridges, event.channel));
+  });
+
+  app.event('channel_created', async ({ event, client, logger }) => {
+    await logFailure(logger, `join new channel ${event.channel.id}`, async () => {
+      await client.conversations.join({ channel: event.channel.id });
+      await bridgeCurrentChannel(client, bridges, event.channel.id);
+    });
+  });
+
+  app.event('channel_rename', async ({ event, logger }) => {
+    await logFailure(logger, `rename ${event.channel.id}`, () => bridges.rename(event.channel));
+  });
+  app.event('group_rename', async ({ event, logger }) => {
+    await logFailure(logger, `rename ${event.channel.id}`, () => bridges.rename(event.channel));
+  });
+
+  app.event('channel_archive', async ({ event, logger }) => {
+    await logFailure(logger, `archive ${event.channel}`, () => bridges.deactivate(event.channel, 'archived'));
+  });
+  app.event('group_archive', async ({ event, logger }) => {
+    await logFailure(logger, `archive ${event.channel}`, () => bridges.deactivate(event.channel, 'archived'));
+  });
+
+  app.event('channel_unarchive', async ({ event, client, logger }) => {
+    await logFailure(logger, `unarchive ${event.channel}`, async () => {
+      await client.conversations.join({ channel: event.channel });
+      await bridgeCurrentChannel(client, bridges, event.channel);
+    });
+  });
+  app.event('group_unarchive', async ({ event, client, logger }) => {
+    await logFailure(logger, `unarchive ${event.channel}`, () => bridgeCurrentChannel(client, bridges, event.channel));
+  });
+
+  app.event('channel_left', async ({ event, logger }) => {
+    await logFailure(logger, `leave ${event.channel}`, () => bridges.deactivate(event.channel, 'left'));
+  });
+  app.event('group_left', async ({ event, logger }) => {
+    await logFailure(logger, `leave ${event.channel}`, () => bridges.deactivate(event.channel, 'left'));
+  });
+
+  app.event('channel_deleted', async ({ event, logger }) => {
+    await logFailure(logger, `delete ${event.channel}`, () => bridges.deactivate(event.channel, 'deleted'));
+  });
+  app.event('group_deleted', async ({ event, logger }) => {
+    await logFailure(logger, `delete ${event.channel}`, () => bridges.deactivate(event.channel, 'deleted'));
+  });
+};
+
+export default { register };

@@ -1,0 +1,188 @@
+import type { LegacyBridge } from './config.js';
+import { roomCandidates } from './room-names.js';
+import type { BridgeEntry, BridgeState, BridgeStatus } from './state-store.js';
+import type { XmppRooms } from './xmpp-rooms.js';
+
+export type SlackChannelRef = {
+  id: string;
+  name: string;
+};
+
+export type RoomControl = Pick<XmppRooms, 'join' | 'configure' | 'grantOwner' | 'invite' | 'leave'>;
+
+export type BridgeLogger = {
+  info: (...messages: unknown[]) => void;
+  warn: (...messages: unknown[]) => void;
+  error: (...messages: unknown[]) => void;
+};
+
+export type BridgeOptions = {
+  mucService: string;
+  roomOwners: string[];
+  logger: BridgeLogger;
+};
+
+export const roomConfiguration = (channelName: string): Record<string, string> => ({
+  'muc#roomconfig_roomname': `#${channelName}`,
+  'muc#roomconfig_persistentroom': '1',
+  'muc#roomconfig_publicroom': '0',
+  'muc#roomconfig_membersonly': '1',
+  mam: '1',
+});
+
+export class Bridges {
+  private readonly queues = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly state: BridgeState,
+    private readonly save: (state: BridgeState) => Promise<void>,
+    private readonly rooms: RoomControl,
+    private readonly options: BridgeOptions,
+  ) {}
+
+  roomFor(channelId: string): string | undefined {
+    const entry = this.state.bridges[channelId];
+    return entry?.status === 'active' ? entry.room : undefined;
+  }
+
+  channelFor(room: string): string | undefined {
+    return Object.entries(this.state.bridges).find(
+      ([, entry]) => entry.status === 'active' && entry.room === room,
+    )?.[0];
+  }
+
+  status(channelId: string): BridgeStatus | undefined {
+    return this.state.bridges[channelId]?.status;
+  }
+
+  activeChannels(): string[] {
+    return Object.entries(this.state.bridges)
+      .filter(([, entry]) => entry.status === 'active')
+      .map(([channelId]) => channelId);
+  }
+
+  async adoptLegacy({ channel, room }: LegacyBridge): Promise<void> {
+    const entry = this.state.bridges[channel];
+    if (entry) {
+      if (entry.room !== room) {
+        throw new Error(`XMPP_ROOM ${room} does not match the recorded room ${entry.room} for ${channel}`);
+      }
+      return;
+    }
+    const holder = this.channelHolding(room);
+    if (holder) {
+      throw new Error(`XMPP_ROOM ${room} is already bridged to ${holder}`);
+    }
+    this.state.bridges[channel] = { room, channelName: channel, managed: false, status: 'active' };
+    await this.save(this.state);
+  }
+
+  async joinActiveRooms(): Promise<void> {
+    for (const channelId of this.activeChannels()) {
+      await this.serialize(channelId, () => this.enter(this.state.bridges[channelId]));
+    }
+  }
+
+  ensureBridged(channel: SlackChannelRef): Promise<void> {
+    return this.serialize(channel.id, () => this.bridge(channel));
+  }
+
+  rename(channel: SlackChannelRef): Promise<void> {
+    return this.serialize(channel.id, async () => {
+      const entry = this.state.bridges[channel.id];
+      if (!entry || entry.channelName === channel.name) {
+        return;
+      }
+      entry.channelName = channel.name;
+      await this.save(this.state);
+      if (entry.managed && entry.status === 'active') {
+        await this.rooms.configure(entry.room, { 'muc#roomconfig_roomname': `#${channel.name}` });
+      }
+    });
+  }
+
+  deactivate(channelId: string, status: Exclude<BridgeStatus, 'active'>): Promise<void> {
+    return this.serialize(channelId, async () => {
+      const entry = this.state.bridges[channelId];
+      if (!entry || entry.status === status) {
+        return;
+      }
+      const wasActive = entry.status === 'active';
+      entry.status = status;
+      await this.save(this.state);
+      if (wasActive) {
+        await this.rooms.leave(entry.room);
+        this.options.logger.info(`Stopped bridging ${channelId} (${status}); kept ${entry.room}`);
+      }
+    });
+  }
+
+  private serialize(channelId: string, task: () => Promise<void>): Promise<void> {
+    const previous = this.queues.get(channelId) ?? Promise.resolve();
+    const next = previous.then(task, task);
+    const settled = next.catch(() => undefined);
+    this.queues.set(channelId, settled);
+    settled.then(() => {
+      if (this.queues.get(channelId) === settled) {
+        this.queues.delete(channelId);
+      }
+    });
+    return next;
+  }
+
+  private channelHolding(room: string): string | undefined {
+    return Object.entries(this.state.bridges).find(([, entry]) => entry.room === room)?.[0];
+  }
+
+  private async bridge(channel: SlackChannelRef): Promise<void> {
+    const entry = this.state.bridges[channel.id];
+    if (entry?.status === 'active') {
+      return;
+    }
+    if (entry) {
+      entry.status = 'active';
+      entry.channelName = channel.name;
+      await this.save(this.state);
+      await this.enter(entry);
+      this.options.logger.info(`Resumed bridging #${channel.name} (${channel.id}) <-> ${entry.room}`);
+      return;
+    }
+    for (const room of roomCandidates(channel.id, channel.name, this.options.mucService)) {
+      if (this.channelHolding(room)) {
+        continue;
+      }
+      const outcome = await this.rooms.join(room);
+      if (outcome === 'created') {
+        this.state.bridges[channel.id] = { room, channelName: channel.name, managed: true, status: 'active' };
+        await this.save(this.state);
+        await this.setUpRoom(room, channel.name);
+        this.options.logger.info(`Bridging #${channel.name} (${channel.id}) <-> new room ${room}`);
+        return;
+      }
+      if (outcome === 'joined') {
+        await this.rooms.leave(room);
+      }
+    }
+    throw new Error(`No free XMPP room for #${channel.name} (${channel.id})`);
+  }
+
+  private async enter(entry: BridgeEntry): Promise<void> {
+    const outcome = await this.rooms.join(entry.room);
+    if (outcome === 'refused') {
+      this.options.logger.error(`Unable to join bridged XMPP room ${entry.room}`);
+      return;
+    }
+    if (outcome === 'created') {
+      this.options.logger.warn(`Bridged XMPP room ${entry.room} was gone and has been created again`);
+      await this.setUpRoom(entry.room, entry.channelName);
+    }
+  }
+
+  private async setUpRoom(room: string, channelName: string): Promise<void> {
+    await this.rooms.configure(room, roomConfiguration(channelName));
+    for (const owner of this.options.roomOwners) {
+      await this.rooms.grantOwner(room, owner);
+      await this.rooms.invite(room, owner, `Slack #${channelName}`);
+    }
+  }
+}

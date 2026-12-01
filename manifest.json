@@ -5,7 +5,7 @@
   },
   "display_information": {
     "name": "slack-bridge",
-    "description": "Relays one Slack channel to one XMPP room"
+    "description": "Bridges every Slack channel it can see to its own XMPP room"
   },
   "features": {
     "bot_user": {
@@ -15,12 +15,36 @@
   },
   "oauth_config": {
     "scopes": {
-      "bot": ["channels:history", "groups:history", "chat:write", "chat:write.customize", "users:read"]
+      "bot": [
+        "channels:history",
+        "groups:history",
+        "channels:read",
+        "groups:read",
+        "channels:join",
+        "chat:write",
+        "chat:write.customize",
+        "users:read"
+      ]
     }
   },
   "settings": {
     "event_subscriptions": {
-      "bot_events": ["message.channels", "message.groups"]
+      "bot_events": [
+        "message.channels",
+        "message.groups",
+        "member_joined_channel",
+        "channel_created",
+        "channel_rename",
+        "group_rename",
+        "channel_archive",
+        "group_archive",
+        "channel_unarchive",
+        "group_unarchive",
+        "channel_left",
+        "group_left",
+        "channel_deleted",
+        "group_deleted"
+      ]
     },
     "interactivity": {
       "is_enabled": false

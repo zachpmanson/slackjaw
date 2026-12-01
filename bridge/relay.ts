@@ -9,16 +9,14 @@ export type SlackMessage = {
 };
 
 export type RoomMessage = {
+  room: string;
   nick: string;
   body: string;
 };
 
 const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast']);
 
-export const shouldRelaySlackMessage = (message: SlackMessage, channel: string): boolean => {
-  if (message.channel !== channel) {
-    return false;
-  }
+export const shouldRelaySlackMessage = (message: SlackMessage): boolean => {
   if (message.bot_id) {
     return false;
   }
@@ -37,7 +35,7 @@ export const escapeForSlack = (text: string): string =>
 export const formatForXmpp = (senderName: string, text: string): string =>
   `<${senderName}> ${decodeSlackEntities(text)}`;
 
-export const readRoomMessage = (stanza: Element, room: string, ownNick: string): RoomMessage | null => {
+export const readRoomMessage = (stanza: Element, ownNicks: ReadonlyMap<string, string>): RoomMessage | null => {
   if (!stanza.is('message') || stanza.attrs.type !== 'groupchat') {
     return null;
   }
@@ -46,9 +44,10 @@ export const readRoomMessage = (stanza: Element, room: string, ownNick: string):
   if (slash === -1) {
     return null;
   }
-  const fromRoom = from.slice(0, slash).toLowerCase();
+  const room = from.slice(0, slash).toLowerCase();
   const nick = from.slice(slash + 1);
-  if (fromRoom !== room || nick === ownNick) {
+  const ownNick = ownNicks.get(room);
+  if (ownNick === undefined || nick === ownNick) {
     return null;
   }
   if (stanza.getChild('delay', 'urn:xmpp:delay')) {
@@ -58,5 +57,5 @@ export const readRoomMessage = (stanza: Element, room: string, ownNick: string):
   if (!body) {
     return null;
   }
-  return { nick, body };
+  return { room, nick, body };
 };
