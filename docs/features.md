@@ -9,6 +9,7 @@ slackjaw is an XMPP component ([XEP-0114](https://xmpp.org/extensions/xep-0114.h
 - The bridge itself is the bare domain. It creates, configures and owns the rooms.
 - Each Slack person is `<slack username>@<domain>`. A username that is not a valid address uses the Slack user ID.
 - A person joins a room the first time they speak in its channel. In rooms the bridge owns, the bridge makes them a member first.
+- ejabberd gives every address on the domain the domain's own affiliation in a room, unless that address has one of its own. So a person can always join a room the bridge itself can join, and making them a member only puts them on the member list. ejabberd refuses that with `not-allowed` ("Changing role/affiliation is not allowed") where the bridge is not an owner (such as `XMPP_ROOM`), where it is only an admin, and where it is the room's only owner because `XMPP_ROOM_OWNERS` is empty. In that last case each person counts as the last owner, which ejabberd won't demote. The bridge logs `Unable to make … a member` and the person joins anyway.
 - When a person's Slack display name changes, their nick changes with their next message. If the nick is taken, they join as `Name_`.
 
 The domain needs no DNS record or certificate: only the XMPP server it connects to routes it.
