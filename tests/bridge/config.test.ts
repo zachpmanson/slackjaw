@@ -115,6 +115,34 @@ describe('readBridgeConfig', () => {
     assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_MAX_FILE_MB: '0' }), /SLACKJAW_MAX_FILE_MB/);
   });
 
+  it('lets the room owners’ domains send direct messages by default', () => {
+    const config = readBridgeConfig({
+      ...BASE,
+      STATE_DIRECTORY: '/var/lib/slackjaw',
+      XMPP_ROOM_OWNERS: 'zach@chat.example.org,ops@Example.org',
+    });
+    assert.deepEqual(config.directMessages, {
+      allowedDomains: new Set(['chat.example.org', 'example.org']),
+      stateFile: '/var/lib/slackjaw/direct-messages.json',
+    });
+  });
+
+  it('reads the direct message domains, keeping state beside the state file', () => {
+    const config = readBridgeConfig({
+      ...BASE,
+      SLACKJAW_STATE_FILE: '/srv/state/bridges.json',
+      XMPP_ROOM_OWNERS: 'zach@chat.example.org',
+      XMPP_DIRECT_MESSAGE_DOMAINS: 'Other.example.org',
+    });
+    assert.deepEqual(config.directMessages.allowedDomains, new Set(['other.example.org']));
+    assert.equal(config.directMessages.stateFile, '/srv/state/direct-messages.json');
+    assert.equal(
+      readBridgeConfig({ ...BASE, XMPP_ROOM_OWNERS: 'zach@chat.example.org', XMPP_DIRECT_MESSAGE_DOMAINS: '' })
+        .directMessages.allowedDomains.size,
+      0,
+    );
+  });
+
   it('refuses half of the single-channel variables', () => {
     assert.throws(
       () => readBridgeConfig({ ...BASE, SLACK_BRIDGE_CHANNEL: 'C1' }),

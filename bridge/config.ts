@@ -18,6 +18,11 @@ export type LegacyBridge = {
   room: string;
 };
 
+export type DirectMessageConfig = {
+  allowedDomains: ReadonlySet<string>;
+  stateFile: string;
+};
+
 export type FileConfig = {
   maxBytes: number;
   upload: UploadServiceLocation;
@@ -29,6 +34,7 @@ export type BridgeConfig = {
   files: FileConfig;
   stateFile: string;
   messageIdsFile: string;
+  directMessages: DirectMessageConfig;
   avatarLinks?: AvatarLinks;
   legacyBridge?: LegacyBridge;
   mentions: MentionConfig;
@@ -126,6 +132,17 @@ const readFileConfig = (env: Env, componentDomain: string): FileConfig => {
   };
 };
 
+const readDirectMessageConfig = (env: Env): DirectMessageConfig => {
+  const configured = env.XMPP_DIRECT_MESSAGE_DOMAINS;
+  const domains =
+    configured === undefined
+      ? readList(env.XMPP_ROOM_OWNERS)
+          .filter((owner) => owner.includes('@'))
+          .map((owner) => owner.slice(owner.indexOf('@') + 1))
+      : readList(configured);
+  return { allowedDomains: new Set(domains), stateFile: join(dirname(readStateFile(env)), 'direct-messages.json') };
+};
+
 export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
   const domain = requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase();
   return {
@@ -139,6 +156,7 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     },
     files: readFileConfig(env, domain),
     stateFile: readStateFile(env),
+    directMessages: readDirectMessageConfig(env),
     messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
     avatarLinks: readAvatarLinks(env),
     legacyBridge: readLegacyBridge(env),

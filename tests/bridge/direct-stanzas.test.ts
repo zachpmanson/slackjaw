@@ -1,0 +1,80 @@
+import assert from 'node:assert';
+import { describe, it } from 'node:test';
+import { xml } from '@xmpp/component';
+import { chatMessage, readDirectMessage, refusal } from '../../bridge/direct-stanzas.js';
+
+const DOMAIN = 'user.slack.example.org';
+
+const chat = (attrs: Record<string, string>, ...children: ReturnType<typeof xml>[]) =>
+  xml('message', { from: 'zach@chat.example.org/phone', to: `alice@${DOMAIN}`, type: 'chat', ...attrs }, ...children);
+
+describe('readDirectMessage', () => {
+  it('reads a chat message to a puppet, bare or with any resource', () => {
+    const bare = readDirectMessage(chat({ id: 'm1' }, xml('body', {}, 'hi')), DOMAIN);
+    assert.deepEqual(bare, {
+      id: 'm1',
+      from: 'zach@chat.example.org/phone',
+      to: `alice@${DOMAIN}`,
+      localpart: 'alice',
+      body: 'hi',
+      mentions: [],
+    });
+    const full = readDirectMessage(chat({ to: `Alice@${DOMAIN}/laptop` }, xml('body', {}, 'hi')), DOMAIN);
+    assert.equal(full?.localpart, 'alice');
+  });
+
+  it('reads mention references', () => {
+    const message = readDirectMessage(
+      chat(
+        {},
+        xml('body', {}, 'hi bob'),
+        xml('reference', {
+          xmlns: 'urn:xmpp:reference:0',
+          type: 'mention',
+          begin: '3',
+          end: '6',
+          uri: `xmpp:bob@${DOMAIN}`,
+        }),
+      ),
+      DOMAIN,
+    );
+    assert.deepEqual(message?.mentions, [{ begin: 3, end: 6, jid: `bob@${DOMAIN}` }]);
+  });
+
+  it('ignores chat states, receipts, errors, groupchat and other domains', () => {
+    const ignored = [
+      chat({}, xml('composing', { xmlns: 'http://jabber.org/protocol/chatstates' })),
+      chat({}, xml('received', { xmlns: 'urn:xmpp:receipts', id: 'm1' })),
+      chat({ type: 'error' }, xml('body', {}, 'hi')),
+      chat({ type: 'groupchat' }, xml('body', {}, 'hi')),
+      xml('message', { from: 'zach@chat.example.org', to: `alice@${DOMAIN}` }, xml('body', {}, 'hi')),
+      chat({ to: DOMAIN }, xml('body', {}, 'hi')),
+      chat({ to: 'alice@other.example.org' }, xml('body', {}, 'hi')),
+    ];
+    for (const stanza of ignored) {
+      assert.equal(readDirectMessage(stanza, DOMAIN), null, stanza.toString());
+    }
+  });
+});
+
+describe('direct message stanzas', () => {
+  it('builds a chat message with mention references', () => {
+    assert.equal(
+      chatMessage(`alice@${DOMAIN}/slackjaw`, 'zach@chat.example.org', 'hi bob', [
+        { begin: 3, end: 6, jid: `bob@${DOMAIN}` },
+      ]).toString(),
+      `<message from="alice@${DOMAIN}/slackjaw" to="zach@chat.example.org" type="chat"><body>hi bob</body>` +
+        `<reference xmlns="urn:xmpp:reference:0" type="mention" begin="3" end="6" uri="xmpp:bob@${DOMAIN}"/></message>`,
+    );
+  });
+
+  it('refuses a message back to its sender with its id', () => {
+    const message = readDirectMessage(chat({ id: 'm1' }, xml('body', {}, 'hi')), DOMAIN);
+    assert.ok(message);
+    assert.equal(
+      refusal(message, 'item-not-found').toString(),
+      `<message from="alice@${DOMAIN}" to="zach@chat.example.org/phone" type="error" id="m1">` +
+        '<error type="cancel"><item-not-found xmlns="urn:ietf:params:xml:ns:xmpp-stanzas"/></error></message>',
+    );
+  });
+});

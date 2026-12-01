@@ -9,6 +9,11 @@
     "background_color": "#ffffff"
   },
   "features": {
+    "app_home": {
+      "home_tab_enabled": false,
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": false
+    },
     "bot_user": {
       "display_name": "slackjaw",
       "always_online": true
@@ -24,10 +29,13 @@
         "channels:join",
         "chat:write",
         "chat:write.customize",
-        "users:read",
         "files:read",
         "files:write",
-        "usergroups:read"
+        "im:history",
+        "im:read",
+        "im:write",
+        "usergroups:read",
+        "users:read"
       ]
     }
   },
@@ -36,6 +44,7 @@
       "bot_events": [
         "message.channels",
         "message.groups",
+        "message.im",
         "member_joined_channel",
         "member_left_channel",
         "channel_created",
