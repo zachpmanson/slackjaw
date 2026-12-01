@@ -7,7 +7,7 @@ import type { RelayedMessage } from '../../bridge/message-ids.js';
 import { type PuppetRooms, Puppets, type SlackSender } from '../../bridge/puppets.js';
 import { FALLBACKS, REPLIES, ThreadRoots } from '../../bridge/threads.js';
 import { UserGroups } from '../../bridge/user-groups.js';
-import { findOwnIdentity, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
+import { findOwnIdentity, relaySlackMessage, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
 
 const CHANNEL = 'C0BRIDGE';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
@@ -70,7 +70,15 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
     },
     bySlack: () => undefined,
   };
-  await relayToXmpp({ bridges, puppets, messageIds, own, mentions: noMentionContext, files: noFiles })({
+  await relayToXmpp({
+    bridges,
+    puppets,
+    messageIds,
+    own,
+    mentions: noMentionContext,
+    files: noFiles,
+    componentDomain: 'user.example.org',
+  })({
     message: { channel: CHANNEL, ...message },
     client,
     context: { botToken: 'xoxb-test' },
@@ -289,6 +297,7 @@ const relayMention = async (text: string, user = 'U1') => {
     messageIds: { record: async () => {}, bySlack: () => undefined },
     own: { userId: 'U0SLACKJAW' },
     files: noFiles,
+    componentDomain: 'user.example.org',
     mentions: {
       peopleIn: (room) => (room === MENTION_ROOM ? ['zach@chat.example.org', `${MENTION_ROOM}/guest`] : []),
       userGroups: new UserGroups(async () => [{ id: 'S1', handle: 'eng', users: ['U2', 'U3'] }], silent),
@@ -297,6 +306,7 @@ const relayMention = async (text: string, user = 'U1') => {
   });
   await handler({
     message: { channel: 'C1', user, text },
+    context: {},
     client,
     logger: silent,
   } as unknown as Parameters<typeof handler>[0]);
@@ -359,6 +369,7 @@ const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = [
     own: { userId: 'U0SLACKJAW' },
     mentions: noMentionContext,
     files: noFiles,
+    componentDomain: 'user.example.org',
     roots,
   });
   const client = {
@@ -484,5 +495,46 @@ describe('relayToXmpp threads', () => {
     assert.equal(spoken[0]?.body, 'film.mov (1.0 MB, too large to bridge)');
     assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
     assert.equal(recorded[0]?.threadTs, ROOT_TS);
+  });
+});
+
+describe('relaySlackMessage', () => {
+  it('marks a caught-up message and its files with when they were sent in Slack', async () => {
+    const spoken: { body: string; extra: Element[] }[] = [];
+    const puppets = {
+      speak: async (_room: string, _sender: SlackSender, body: string, _mentions: XmppMention[], extra: Element[]) => {
+        spoken.push({ body, extra });
+        return undefined;
+      },
+      nickIn: () => 'Zach',
+      jidFor: () => 'zach@user.example.org/slackjaw',
+    } as unknown as Puppets;
+    const relay = relaySlackMessage(
+      {
+        bridges: { roomFor: () => THREAD_ROOM },
+        puppets,
+        messageIds: { record: async () => {}, bySlack: () => undefined },
+        own: { userId: 'U0SLACKJAW' },
+        mentions: noMentionContext,
+        files: noFiles,
+        componentDomain: 'user.example.org',
+      },
+      { users: { info: async () => ({ user: { name: 'zach', profile: {} } }) } } as never,
+      silent,
+    );
+    await relay(
+      { channel: 'C1', user: 'U1', text: 'late', files: [{ id: 'F1', name: 'big.mov', size: 4096 }], ts: ROOT_TS },
+      new Date('2026-12-01T10:00:00Z'),
+    );
+    assert.deepEqual(
+      spoken.map(({ body, extra }) => [body, extra.find((element) => element.is('delay', 'urn:xmpp:delay'))?.attrs]),
+      [
+        ['late', { xmlns: 'urn:xmpp:delay', stamp: '2026-12-01T10:00:00.000Z', from: 'user.example.org' }],
+        [
+          'big.mov (4.0 KB, too large to bridge)',
+          { xmlns: 'urn:xmpp:delay', stamp: '2026-12-01T10:00:00.000Z', from: 'user.example.org' },
+        ],
+      ],
+    );
   });
 });

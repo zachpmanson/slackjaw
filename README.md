@@ -215,6 +215,21 @@ Reactions go both ways as [XEP-0444](https://xmpp.org/extensions/xep-0444.html) 
 - Reactions in room history are skipped, as are reactions to a message's own `id` instead of its room ID.
 - The bridge keeps each XMPP sender's set in memory for the last 5,000 messages reacted to. After a restart, a sender who only takes back a reaction they gave earlier leaves the bot's reaction on Slack.
 
+## Catching up after downtime
+
+Messages sent while the bridge was stopped or disconnected are relayed when it is back, oldest first, each once.
+
+- For each bridge, the bridge remembers the last Slack message and the last room message it handled, in `catch-up.json` next to the state file. A bridge it has never seen starts from now, so a new bridge never replays old history.
+- Slack to XMPP: on startup and whenever Socket Mode reconnects, the bridge reads the channel's history since its last message (`conversations.history`), plus new replies in the threads it finds there (`conversations.replies`).
+- XMPP to Slack: on startup and whenever the component reconnects, once the bridge is back in its rooms, it reads each room's archive ([XEP-0313](https://xmpp.org/extensions/xep-0313.html) MAM) back to the last message it handled.
+- A message whose relay failed holds that side's position, and the next reconnect of either side catches up from there. A Slack message sent while only XMPP was down is relayed once XMPP is back.
+- Caught-up messages go through the same path as live ones (mentions, formatting, puppets, other bots, files and threads), and skip anything the bridge already relayed. Reactions in the room archive are skipped, not posted as text. Live messages wait until the catch-up for their bridge is done, so the order holds.
+- In XMPP, a caught-up Slack message carries a [XEP-0203](https://xmpp.org/extensions/xep-0203.html) `<delay>` with its Slack time, so clients show when it was sent.
+- In Slack, a caught-up room message starts with its time, `[today 9:05 AM]`, which Slack shows in each reader's time zone. A caught-up file upload has no time.
+- It goes back at most `SLACKJAW_CATCH_UP_HOURS` (default 24) and relays at most `SLACKJAW_CATCH_UP_MESSAGES` (default 100) per side per bridge, the newest ones, and logs a warning when it skips older ones. `SLACKJAW_CATCH_UP_MESSAGES=0` turns catching up off.
+- Reading a room archive needs MAM on the room. The bridge's own rooms have it. In a room it only joined, such as `XMPP_ROOM`, ejabberd lets any occupant of an open room read the archive, and only members of a members-only room.
+- If `catch-up.json` can't be read, the bridge stops; delete the file to start from now.
+
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
@@ -264,6 +279,8 @@ Reactions go both ways as [XEP-0444](https://xmpp.org/extensions/xep-0444.html) 
 | `XMPP_UPLOAD_SERVICE`          | Optional. `upload.chat.example.org`; default: found by service discovery                    |
 | `XMPP_FILE_URL_HOSTS`          | Optional. `chat.example.org`; links to these hosts from XMPP are uploaded to Slack as files |
 | `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                               |
+| `SLACKJAW_CATCH_UP_HOURS`      | `24` (default), how far back to catch up after downtime                                     |
+| `SLACKJAW_CATCH_UP_MESSAGES`   | `100` (default), most messages caught up per side per bridge; `0` turns it off              |
 | `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                        |
 | `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it            |
 | `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack            |
@@ -280,7 +297,7 @@ nix build      # the package, as naboo runs it
 
 ## Layout
 
-- `app.ts`: loads the saved bridges, joins their rooms, starts the Bolt app, then catches up with Slack.
+- `app.ts`: loads the saved bridges, joins their rooms, starts the Bolt app, then catches up with Slack channels and missed messages.
 - `bridge/bridges.ts`: which channel goes to which room, and creating, renaming and stopping bridges.
 - `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, match room visibility, stop bridges for channels it left.
 - `bridge/visibility.ts`: the room settings for public and private channels, and Slack's conversion messages.
@@ -302,6 +319,9 @@ nix build      # the package, as naboo runs it
 - `bridge/threads.ts`: threads and replies in both directions.
 - `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
 - `listeners/reactions/`: Slack reaction events to XMPP, and XMPP reactions to Slack.
+- `bridge/catch-up.ts` and `bridge/positions.ts`: catching up after downtime, and the last message handled per bridge.
+- `bridge/mam-stanzas.ts` and `bridge/slack-history.ts`: reading the room archive and the Slack history.
+- `bridge/relay-to-slack.ts`: posting room messages to Slack.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
@@ -312,6 +332,6 @@ nix build      # the package, as naboo runs it
 ## Not done yet
 
 - Edits and deletes are not relayed.
-- Messages sent while the bridge is disconnected are not relayed later.
+- Catching up reads replies only in threads whose root is in the history it reads, and does not catch up edits, deletes or reactions.
 - Direct messages from XMPP show the app icon, not the sender's avatar.
 - Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

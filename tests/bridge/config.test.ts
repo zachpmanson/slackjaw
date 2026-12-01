@@ -20,6 +20,8 @@ describe('readBridgeConfig', () => {
     assert.equal(config.xmpp.nick, 'slack');
     assert.equal(config.stateFile, '/var/lib/slackjaw/bridges.json');
     assert.equal(config.messageIdsFile, '/var/lib/slackjaw/message-ids.json');
+    assert.equal(config.positionsFile, '/var/lib/slackjaw/catch-up.json');
+    assert.deepEqual(config.catchUp, { maxAgeMs: 24 * 3_600_000, maxMessages: 100 });
     assert.deepEqual(config.xmpp.roomOwners, []);
     assert.equal(config.legacyBridge, undefined);
   });
@@ -141,6 +143,19 @@ describe('readBridgeConfig', () => {
         .directMessages.allowedDomains.size,
       0,
     );
+  });
+
+  it('reads the catch-up limits', () => {
+    const config = readBridgeConfig({ ...BASE, SLACKJAW_CATCH_UP_HOURS: '1.5', SLACKJAW_CATCH_UP_MESSAGES: '0' });
+    assert.deepEqual(config.catchUp, { maxAgeMs: 5_400_000, maxMessages: 0 });
+  });
+
+  it('refuses a catch-up limit that is not a number', () => {
+    assert.throws(
+      () => readBridgeConfig({ ...BASE, SLACKJAW_CATCH_UP_MESSAGES: 'lots' }),
+      /SLACKJAW_CATCH_UP_MESSAGES/,
+    );
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_CATCH_UP_HOURS: '-1' }), /SLACKJAW_CATCH_UP_HOURS/);
   });
 
   it('refuses half of the single-channel variables', () => {

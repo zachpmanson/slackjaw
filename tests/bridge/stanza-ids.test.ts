@@ -16,6 +16,12 @@ describe('groupchatMessage', () => {
     assert.equal(message.getChild('origin-id', STANZA_IDS)?.attrs.id, 'abc');
   });
 
+  it('carries a delay marker when given one', () => {
+    const marker = xml('delay', { xmlns: 'urn:xmpp:delay', stamp: '2026-12-01T10:00:00.000Z' });
+    const message = groupchatMessage(PUPPET, ROOM, 'hi', [], 'abc', [marker]);
+    assert.equal(message.getChild('delay', 'urn:xmpp:delay')?.attrs.stamp, '2026-12-01T10:00:00.000Z');
+  });
+
   it('has no ID unless given one', () => {
     const message = groupchatMessage(PUPPET, ROOM, 'hi');
     assert.equal(message.attrs.id, undefined);
