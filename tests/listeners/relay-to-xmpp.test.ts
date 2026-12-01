@@ -3,10 +3,17 @@ import { describe, it } from 'node:test';
 import type { Bridges } from '../../bridge/bridges.js';
 import type { XmppMention } from '../../bridge/mentions.js';
 import type { RelayedMessage } from '../../bridge/message-ids.js';
-import type { Puppets, SlackSender } from '../../bridge/puppets.js';
+import { type PuppetRooms, Puppets, type SlackSender } from '../../bridge/puppets.js';
+import { UserGroups } from '../../bridge/user-groups.js';
 import { findOwnIdentity, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
 
 const CHANNEL = 'C0BRIDGE';
+const silent = { info: () => {}, warn: () => {}, error: () => {} };
+const noMentionContext = {
+  peopleIn: () => [],
+  userGroups: new UserGroups(async () => [], silent),
+  dates: { timeZone: 'UTC', now: () => new Date(0) },
+};
 const ROOM = 'bridge@muc.example.org';
 
 type Spoken = { sender: SlackSender; body: string; mentions: XmppMention[] };
@@ -59,7 +66,7 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
       recorded.push(relayed);
     },
   };
-  await relayToXmpp({ bridges, puppets, messageIds, own })({
+  await relayToXmpp({ bridges, puppets, messageIds, own, mentions: noMentionContext })({
     message: { channel: CHANNEL, ...message },
     client,
     logger: { error: (error: unknown) => errors.push(error) },
@@ -189,5 +196,101 @@ describe('relayToXmpp', () => {
     const recorded: RelayedMessage[] = [];
     await relay({ user: 'U1', text: 'hi', ts: '1700000000.000400' }, fakeClient(), undefined, recorded);
     assert.deepEqual(recorded, []);
+  });
+});
+
+const DOMAIN = 'user.slack.example.org';
+const MENTION_ROOM = 'general@muc.slack.example.org';
+
+class FakeRooms implements PuppetRooms {
+  readonly sent: { body: string; mentions: XmppMention[] }[] = [];
+  readonly present = new Map<string, string>();
+
+  isPresent(room: string, jid: string) {
+    return this.present.has(`${room} ${jid}`);
+  }
+
+  occupantsIn(room: string) {
+    return new Map(
+      [...this.present]
+        .filter(([key]) => key.startsWith(`${room} `))
+        .map(([key, nick]) => [key.slice(room.length + 1), nick]),
+    );
+  }
+
+  async grant() {}
+
+  async joinAs(room: string, jid: string, nick: string) {
+    this.present.set(`${room} ${jid}`, nick);
+    return 'joined' as const;
+  }
+
+  async send(_room: string, _from: string, body: string, mentions: XmppMention[] = []) {
+    this.sent.push({ body, mentions });
+    return undefined;
+  }
+}
+
+const PEOPLE: Record<string, { name: string }> = {
+  U1: { name: 'zach' },
+  U2: { name: 'alice' },
+  U3: { name: 'bob' },
+};
+
+const client = {
+  users: {
+    info: async ({ user }: { user: string }) => ({ user: { ...PEOPLE[user], profile: {} } }),
+  },
+  conversations: { info: async () => ({ channel: {} }) },
+};
+
+const relayMention = async (text: string, user = 'U1') => {
+  const rooms = new FakeRooms();
+  const puppets = new Puppets(rooms, DOMAIN, silent);
+  await puppets.speak(MENTION_ROOM, { userId: 'U2', username: 'alice' }, 'earlier');
+  rooms.sent.length = 0;
+  const bridges = { roomFor: (channel: string) => (channel === 'C1' ? MENTION_ROOM : undefined) } as unknown as Bridges;
+  const handler = relayToXmpp({
+    bridges,
+    puppets,
+    messageIds: { record: async () => {} },
+    own: { userId: 'U0SLACKJAW' },
+    mentions: {
+      peopleIn: (room) => (room === MENTION_ROOM ? ['zach@chat.example.org', `${MENTION_ROOM}/guest`] : []),
+      userGroups: new UserGroups(async () => [{ id: 'S1', handle: 'eng', users: ['U2', 'U3'] }], silent),
+      dates: { timeZone: 'UTC', now: () => new Date(0) },
+    },
+  });
+  await handler({
+    message: { channel: 'C1', user, text },
+    client,
+    logger: silent,
+  } as unknown as Parameters<typeof handler>[0]);
+  return rooms.sent;
+};
+
+describe('relayToXmpp mentions', () => {
+  it('references the people in the room from @here', async () => {
+    assert.deepEqual(await relayMention('<!here> lunch'), [
+      {
+        body: '@here lunch',
+        mentions: [
+          { begin: 0, end: 5, jid: 'zach@chat.example.org' },
+          { begin: 0, end: 5, jid: `${MENTION_ROOM}/guest` },
+        ],
+      },
+    ]);
+  });
+
+  it('references the group members who are in the room from a user group', async () => {
+    assert.deepEqual(await relayMention('hi <!subteam^S1>'), [
+      { body: 'hi @eng', mentions: [{ begin: 3, end: 7, jid: `alice@${DOMAIN}` }] },
+    ]);
+  });
+
+  it('formats dates', async () => {
+    assert.deepEqual(await relayMention('<!date^86400^{date_long}|tomorrow>'), [
+      { body: 'Friday, January 2nd, 1970', mentions: [] },
+    ]);
   });
 });

@@ -20,7 +20,7 @@ slackjaw is an XMPP component ([XEP-0114](https://xmpp.org/extensions/xep-0114.h
 
 The domain needs no DNS record or certificate: only the XMPP server it connects to routes it.
 
-## Mentions, channels and links
+## Mentions, channels, links and dates
 
 Slack to XMPP:
 
@@ -28,9 +28,13 @@ Slack to XMPP:
 | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `@Zach`                          | `@Zach`, using their nick in that room, with a [XEP-0372](https://xmpp.org/extensions/xep-0372.html) reference to their address |
 | `#general`                       | `#general`                                                                                                                      |
-| `@here`, `@channel`, `@everyone` | `@here`, `@channel`, `@everyone`                                                                                                |
-| `@eng` (user group)              | `@eng`                                                                                                                          |
+| `@here`, `@channel`, `@everyone` | `@here`, `@channel`, `@everyone`, with a reference to each person in the room who is not a Slack person                         |
+| `@eng` (user group)              | `@eng`, with a reference to each member of the group whose Slack person is in the room                                          |
 | a link with a label              | `label (https://…)`                                                                                                             |
+| a date (`<!date^…>`)             | the date in `SLACKJAW_TIME_ZONE`, such as `Tuesday, February 18th, 2014 6:39 AM`                                                |
+
+- A reference points at the person's real address where the bridge can see it, and at their room address (`room@muc/nick`) where it can't. Clients that read references highlight the message for them.
+- Dates support all of Slack's tokens: `{date_num}`, `{date}`, `{date_short}`, `{date_long}`, their `_pretty` forms (`today`, `yesterday`, `tomorrow`), `{time}`, `{time_secs}` and `{ago}`. A date with any other token shows Slack's fallback text. A date with a link is followed by the link, like a labelled link.
 
 XMPP to Slack, a Slack person becomes a real Slack mention when the message:
 
@@ -38,9 +42,13 @@ XMPP to Slack, a Slack person becomes a real Slack mention when the message:
 - has `@` and their nick (`ask @Zach`), or
 - has a XEP-0372 mention reference to their address.
 
-The bridge knows a Slack person's nick in a room once they have spoken there since it started. Everything else, including `@here` and `@channel`, stays plain text, so XMPP users can't notify the whole Slack channel.
+The bridge knows a Slack person's nick in a room once they have spoken there since it started.
 
-Nothing inside code becomes a mention, channel or link, in either direction.
+- `@here`, `@channel` and `@everyone` become real Slack broadcasts and notify the channel. In the channels listed in `SLACK_NO_BROADCAST_CHANNELS`, they stay plain text.
+- `@` and a user group's handle (`@eng`) becomes a mention of that group, which notifies its members. The bridge reads the user groups from Slack at most every ten minutes.
+- Everything else stays plain text.
+
+Nothing inside code becomes a mention, broadcast, channel or link, in either direction.
 
 ## Formatting
 
@@ -168,6 +176,8 @@ The bridge remembers which Slack message is which room message, so that later fe
 | `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                              |
 | `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                       |
 | `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it           |
+| `SLACKJAW_TIME_ZONE`           | `UTC` (default), or an IANA zone such as `Australia/Perth`, for dates from Slack           |
+| `SLACK_NO_BROADCAST_CHANNELS`  | Optional. `C0123,C0456`; channels where `@here` and `@channel` from XMPP stay plain text   |
 
 ## Run
 
@@ -190,7 +200,9 @@ nix build      # the package, as naboo runs it
 - `bridge/message-ids.ts` and `bridge/stanza-ids.ts`: which Slack message is which room message, and the message IDs in stanzas.
 - `bridge/relay.ts`: which messages to relay, and which Slack posts are the bridge's own.
 - `bridge/message-text.ts`: readable text from Slack Block Kit blocks and attachments.
-- `bridge/mentions.ts`: mentions, channels and links in both directions.
+- `bridge/mentions.ts`: mentions, broadcasts, user groups, channels and links in both directions.
+- `bridge/slack-dates.ts`: Slack dates (`<!date^…>`) in the configured time zone.
+- `bridge/user-groups.ts`: the cached list of Slack user groups.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.

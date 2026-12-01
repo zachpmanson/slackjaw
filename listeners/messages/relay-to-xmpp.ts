@@ -1,7 +1,7 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
 import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { Bridges } from '../../bridge/bridges.js';
-import { type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
+import { type MentionedGroup, type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
 import type { MessageIds } from '../../bridge/message-ids.js';
 import { slackMessageText } from '../../bridge/message-text.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
@@ -11,14 +11,23 @@ import {
   type SlackMessage,
   shouldRelaySlackMessage,
 } from '../../bridge/relay.js';
+import type { DateSettings } from '../../bridge/slack-dates.js';
+import type { UserGroups } from '../../bridge/user-groups.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
+
+export type MentionContext = {
+  peopleIn: (room: string) => string[];
+  userGroups: UserGroups;
+  dates: DateSettings;
+};
 
 export type RelayContext = {
   bridges: Pick<Bridges, 'roomFor'>;
   puppets: Puppets;
   messageIds: Pick<MessageIds, 'record'>;
   own: OwnSlackIdentity;
+  mentions: MentionContext;
 };
 
 type BotInfo = { name?: string; appId?: string; avatarUrl?: string };
@@ -107,7 +116,7 @@ export const forgetChannelName = (channelId: string) => {
 };
 
 export const relayToXmpp =
-  ({ bridges, puppets, messageIds, own }: RelayContext) =>
+  ({ bridges, puppets, messageIds, own, mentions: mentionContext }: RelayContext) =>
   async ({ message, client, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
     const slackMessage = message as SlackMessage;
     const room = bridges.roomFor(slackMessage.channel);
@@ -137,7 +146,18 @@ export const relayToXmpp =
           channels.set(channelId, name);
         }
       }
-      const { body, mentions } = slackToXmpp(text, { users, channels });
+      const groups = new Map<string, MentionedGroup>();
+      if (ids.groups.length > 0) {
+        const known = await mentionContext.userGroups.byId();
+        for (const groupId of ids.groups) {
+          const group = known.get(groupId);
+          if (group) {
+            groups.set(groupId, { handle: group.handle, jids: puppets.addressesOfSlackUsersIn(room, group.users) });
+          }
+        }
+      }
+      const everyone = ids.broadcast ? mentionContext.peopleIn(room) : [];
+      const { body, mentions } = slackToXmpp(text, { users, channels, everyone, groups, dates: mentionContext.dates });
       const stanzaId = await puppets.speak(room, sender, body, mentions);
       if (stanzaId && slackMessage.ts) {
         const threadTs = slackMessage.thread_ts !== slackMessage.ts ? slackMessage.thread_ts : undefined;

@@ -10,6 +10,7 @@ import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
+import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import registerListeners from './listeners/index.js';
 import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
@@ -22,6 +23,8 @@ const app = new App({
   appToken: process.env.SLACK_APP_TOKEN,
   logLevel: LogLevel.INFO,
 });
+
+const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
 
 (async () => {
   try {
@@ -37,7 +40,10 @@ const app = new App({
         if (!channel) {
           return;
         }
-        const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room));
+        const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room), {
+          broadcasts: !config.mentions.plainBroadcastChannels.has(channel),
+          groups: await userGroups.handles(),
+        });
         const iconUrl = avatarUrl(rooms.occupantAt(room, nick), config.avatarLinks);
         const { ts } = await app.client.chat.postMessage({
           channel,
@@ -79,7 +85,17 @@ const app = new App({
     await bridges.joinActiveRooms();
 
     const own = await findOwnIdentity(app.client);
-    registerListeners(app, { bridges, puppets, messageIds, own });
+    registerListeners(app, {
+      bridges,
+      puppets,
+      messageIds,
+      own,
+      mentions: {
+        peopleIn: (room) => rooms.peopleIn(room),
+        userGroups,
+        dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+      },
+    });
     await app.start();
     try {
       await reconcile(bridges, slackDirectory(app.client), app.logger);

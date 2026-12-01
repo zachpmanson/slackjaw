@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AvatarLinks } from './occupants.js';
+import { isTimeZone } from './slack-dates.js';
 
 export type XmppConfig = {
   service: string;
@@ -22,6 +23,12 @@ export type BridgeConfig = {
   messageIdsFile: string;
   avatarLinks?: AvatarLinks;
   legacyBridge?: LegacyBridge;
+  mentions: MentionConfig;
+};
+
+export type MentionConfig = {
+  timeZone: string;
+  plainBroadcastChannels: ReadonlySet<string>;
 };
 
 type Env = Record<string, string | undefined>;
@@ -79,6 +86,15 @@ const readLegacyBridge = (env: Env): LegacyBridge | undefined => {
   return { channel, room };
 };
 
+const readMentionConfig = (env: Env): MentionConfig => {
+  const timeZone = env.SLACKJAW_TIME_ZONE?.trim() || 'UTC';
+  if (!isTimeZone(timeZone)) {
+    throw new Error(`SLACKJAW_TIME_ZONE ${timeZone} is not a time zone`);
+  }
+  const channels = readList(env.SLACK_NO_BROADCAST_CHANNELS).map((channel) => channel.toUpperCase());
+  return { timeZone, plainBroadcastChannels: new Set(channels) };
+};
+
 export const readBridgeConfig = (env: Env = process.env): BridgeConfig => ({
   xmpp: {
     service: env.XMPP_COMPONENT_SERVICE || 'xmpp://127.0.0.1:5347',
@@ -92,4 +108,5 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => ({
   messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
   avatarLinks: readAvatarLinks(env),
   legacyBridge: readLegacyBridge(env),
+  mentions: readMentionConfig(env),
 });
