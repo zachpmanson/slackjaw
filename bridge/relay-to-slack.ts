@@ -67,6 +67,18 @@ export const relayToSlack =
       },
     );
     if (sharedFile) {
+      if (stanzaId) {
+        sharedFile
+          .postedTs()
+          .then((ts) => {
+            if (!ts) {
+              logger.warn(`Slack never reported where it posted the file from ${stanzaId}`);
+              return;
+            }
+            return messageIds.record({ room, stanzaId, channel, ts, ...(threadTs ? { threadTs } : {}) });
+          })
+          .catch((error) => logger.warn('Unable to save message IDs', error));
+      }
       return;
     }
     const text = xmppToSlack(body, mentions, slackUsers, {

@@ -85,6 +85,17 @@ describe('shouldRelaySlackMessage', () => {
     assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: '', files: [] }, OWN), false);
   });
 
+  it('never relays back a file it uploaded from XMPP', () => {
+    const upload = {
+      channel: CHANNEL,
+      user: 'USLACKJAW',
+      text: 'File from Bob',
+      subtype: 'file_share',
+      files: [{ id: 'F9', name: 'a.png' }],
+    };
+    assert.equal(shouldRelaySlackMessage(upload, OWN), false);
+  });
+
   it('relays thread replies sent to the channel', () => {
     assert.equal(
       shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'thread_broadcast' }, OWN),

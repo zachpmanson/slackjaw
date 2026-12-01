@@ -1,14 +1,31 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import type { BridgeLogger } from '../../bridge/bridges.js';
 import type { RelayedMessage } from '../../bridge/message-ids.js';
-import { relayToSlack, type SlackPost, sentAtLabel, withSentAt } from '../../bridge/relay-to-slack.js';
+import {
+  type RelayToSlackDeps,
+  relayToSlack,
+  type SlackPost,
+  sentAtLabel,
+  withSentAt,
+} from '../../bridge/relay-to-slack.js';
 
 const ROOM = 'general@muc.example.org';
 const SENT = new Date('2026-12-01T09:05:30Z');
 const LABEL = '[<!date^1796115930^{date_short_pretty} {time}|2026-12-01 09:05 UTC>]';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
-const setUp = () => {
+const NO_FILES: RelayToSlackDeps['files'] = {
+  files: {
+    getUploadURLExternal: async () => assert.fail('uploaded'),
+    completeUploadExternal: async () => assert.fail('uploaded'),
+    info: async () => assert.fail('looked up'),
+  },
+  urlHosts: new Set(),
+  maxBytes: 1024,
+};
+
+const setUp = (files: RelayToSlackDeps['files'] = NO_FILES, logger: BridgeLogger = silent) => {
   const posts: SlackPost[] = [];
   const recorded: RelayedMessage[] = [];
   const relay = relayToSlack({
@@ -27,17 +44,10 @@ const setUp = () => {
       posts.push(post);
       return { ts: '1796115999.000100' };
     },
-    files: {
-      files: {
-        getUploadURLExternal: async () => assert.fail('uploaded'),
-        completeUploadExternal: async () => assert.fail('uploaded'),
-      },
-      urlHosts: new Set(),
-      maxBytes: 1024,
-    },
+    files,
     broadcastsIn: () => true,
     userGroupHandles: async () => new Map(),
-    logger: silent,
+    logger,
   });
   return { posts, recorded, relay };
 };
@@ -72,5 +82,48 @@ describe('relayToSlack', () => {
     const { posts, relay } = setUp();
     await relay({ room: 'other@muc.example.org', nick: 'ann', body: 'hi', mentions: [] });
     assert.deepEqual(posts, []);
+  });
+});
+
+describe('relayToSlack with a file', () => {
+  const FILE_URL = 'https://chat.example.org/upload/abc/a.png';
+
+  const uploads = (infoShares: Record<string, { ts?: string }[]>[]): RelayToSlackDeps['files'] => {
+    let infoCalls = 0;
+    return {
+      files: {
+        getUploadURLExternal: async () => ({ upload_url: 'https://files.slack.com/upload/v1/xyz', file_id: 'F9' }),
+        completeUploadExternal: async () => ({ files: [{ id: 'F9' }] }),
+        info: async () => ({ file: { id: 'F9', shares: { public: infoShares[infoCalls++] ?? {} } } }),
+      },
+      urlHosts: new Set(['chat.example.org']),
+      maxBytes: 1024,
+      fetcher: async () => new Response('png'),
+      shareWaitsMs: [0, 0],
+    };
+  };
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('records the uploaded file once Slack says where it posted it', async () => {
+    const { posts, recorded, relay } = setUp(uploads([{}, { C1: [{ ts: '1796116000.000200' }] }]));
+    await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's2' });
+    await settle();
+    assert.deepEqual(posts, []);
+    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's2', channel: 'C1', ts: '1796116000.000200' }]);
+  });
+
+  it('records nothing, and says so, when Slack never reports the post', async () => {
+    const warnings: unknown[] = [];
+    const { recorded, relay } = setUp(uploads([]), {
+      ...silent,
+      warn: (message: unknown) => {
+        warnings.push(message);
+      },
+    });
+    await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's3' });
+    await settle();
+    assert.deepEqual(recorded, []);
+    assert.deepEqual(warnings, ['Slack never reported where it posted the file from s3']);
   });
 });
