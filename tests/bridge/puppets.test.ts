@@ -26,7 +26,7 @@ class FakeRooms implements PuppetRooms {
     );
   }
 
-  async grant(room: string, jid: string, affiliation: string) {
+  async grant(_room: string, jid: string, affiliation: string) {
     this.calls.push(`grant ${affiliation} ${jid}`);
   }
 
@@ -46,7 +46,7 @@ class FakeRooms implements PuppetRooms {
     }
   }
 
-  async send(room: string, from: string, body: string, mentions: XmppMention[] = []) {
+  async send(_room: string, from: string, body: string, mentions: XmppMention[] = []) {
     this.calls.push(`send ${from}: ${body}${mentions.map((mention) => ` [${mention.jid}]`).join('')}`);
     return `stanza-${this.calls.length}`;
   }
