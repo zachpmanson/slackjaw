@@ -25,6 +25,8 @@
         "chat:write",
         "chat:write.customize",
         "users:read",
+        "files:read",
+        "files:write",
         "usergroups:read"
       ]
     }

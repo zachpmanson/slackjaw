@@ -3,6 +3,7 @@ import 'dotenv/config';
 import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
+import { HttpUpload } from './bridge/http-upload.js';
 import { xmppToSlack } from './bridge/mentions.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { avatarUrl } from './bridge/occupants.js';
@@ -11,6 +12,7 @@ import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
+import { relayXmppFile } from './bridge/xmpp-files.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import registerListeners from './listeners/index.js';
 import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
@@ -35,12 +37,27 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     );
     const rooms = await connectXmppRooms(
       config.xmpp,
-      async ({ room, nick, body, mentions, stanzaId }) => {
+      async ({ room, nick, body, mentions, stanzaId, oobUrl }) => {
         const channel = bridges.channelFor(room);
         if (!channel) {
           return;
         }
-        const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room), {
+        const slackUsers = puppets.slackUsersIn(room);
+        const sharedFile = await relayXmppFile(
+          { nick, body, oobUrl },
+          { channel },
+          {
+            files: app.client.files,
+            urlHosts: config.files.urlHosts,
+            maxBytes: config.files.maxBytes,
+            logger: app.logger,
+            formatCaption: (caption) => xmppToSlack(caption, [], slackUsers),
+          },
+        );
+        if (sharedFile) {
+          return;
+        }
+        const text = xmppToSlack(body, mentions, slackUsers, {
           broadcasts: !config.mentions.plainBroadcastChannels.has(channel),
           groups: await userGroups.handles(),
         });
@@ -85,6 +102,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     await bridges.joinActiveRooms();
 
     const own = await findOwnIdentity(app.client);
+    const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
     registerListeners(app, {
       bridges,
       puppets,
@@ -94,6 +112,10 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         peopleIn: (room) => rooms.peopleIn(room),
         userGroups,
         dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+      },
+      files: {
+        maxBytes: config.files.maxBytes,
+        upload: (from, file) => upload.upload(from, file),
       },
     });
     await app.start();

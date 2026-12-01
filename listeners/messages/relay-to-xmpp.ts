@@ -1,6 +1,7 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
 import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { Bridges } from '../../bridge/bridges.js';
+import type { UploadedFile } from '../../bridge/http-upload.js';
 import { type MentionedGroup, type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
 import type { MessageIds } from '../../bridge/message-ids.js';
 import { slackMessageText } from '../../bridge/message-text.js';
@@ -12,6 +13,7 @@ import {
   shouldRelaySlackMessage,
 } from '../../bridge/relay.js';
 import type { DateSettings } from '../../bridge/slack-dates.js';
+import { downloadSlackFile, type SlackFile, shareSlackFiles } from '../../bridge/slack-files.js';
 import type { UserGroups } from '../../bridge/user-groups.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
@@ -22,12 +24,18 @@ export type MentionContext = {
   dates: DateSettings;
 };
 
+export type FileBridging = {
+  maxBytes: number;
+  upload: (from: string, file: UploadedFile) => Promise<string>;
+};
+
 export type RelayContext = {
   bridges: Pick<Bridges, 'roomFor'>;
   puppets: Puppets;
   messageIds: Pick<MessageIds, 'record'>;
   own: OwnSlackIdentity;
   mentions: MentionContext;
+  files: FileBridging;
 };
 
 type BotInfo = { name?: string; appId?: string; avatarUrl?: string };
@@ -115,9 +123,55 @@ export const forgetChannelName = (channelId: string) => {
   channelNames.delete(channelId);
 };
 
+const withFileInfo = async (client: SlackClient, file: SlackFile): Promise<SlackFile> => {
+  if (file.file_access !== 'check_file_info') {
+    return file;
+  }
+  const info = await settled(client.files.info({ file: file.id }));
+  return (info?.file as SlackFile | undefined) ?? file;
+};
+
+const relayText = async (
+  client: SlackClient,
+  room: string,
+  sender: SlackSender,
+  text: string,
+  { puppets, mentions: mentionContext }: RelayContext,
+): Promise<string | undefined> => {
+  const ids = slackMentionIds(text);
+  const users = new Map<string, MentionedUser>();
+  for (const userId of ids.users) {
+    const mentioned = await settled(findSender(client, userId));
+    if (mentioned) {
+      users.set(userId, { nick: puppets.nickIn(room, mentioned), jid: puppets.jidFor(mentioned).split('/')[0] });
+    }
+  }
+  const channels = new Map<string, string>();
+  for (const channelId of ids.channels) {
+    const name = await settled(findChannelName(client, channelId));
+    if (name) {
+      channels.set(channelId, name);
+    }
+  }
+  const groups = new Map<string, MentionedGroup>();
+  if (ids.groups.length > 0) {
+    const known = await mentionContext.userGroups.byId();
+    for (const groupId of ids.groups) {
+      const group = known.get(groupId);
+      if (group) {
+        groups.set(groupId, { handle: group.handle, jids: puppets.addressesOfSlackUsersIn(room, group.users) });
+      }
+    }
+  }
+  const everyone = ids.broadcast ? mentionContext.peopleIn(room) : [];
+  const { body, mentions } = slackToXmpp(text, { users, channels, everyone, groups, dates: mentionContext.dates });
+  return puppets.speak(room, sender, body, mentions);
+};
+
 export const relayToXmpp =
-  ({ bridges, puppets, messageIds, own, mentions: mentionContext }: RelayContext) =>
-  async ({ message, client, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
+  (relayContext: RelayContext) =>
+  async ({ message, client, context, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
+    const { bridges, puppets, messageIds, own, files: fileBridging } = relayContext;
     const slackMessage = message as SlackMessage;
     const room = bridges.roomFor(slackMessage.channel);
     if (!room || !shouldRelaySlackMessage(slackMessage, own)) {
@@ -125,40 +179,31 @@ export const relayToXmpp =
     }
     try {
       const text = slackMessageText(slackMessage);
-      if (!text) {
+      const sharedFiles = slackMessage.files ?? [];
+      if (!text && sharedFiles.length === 0) {
         return;
       }
       const sender = slackMessage.bot_id
         ? await findBotSender(client, slackMessage)
         : await findSender(client, slackMessage.user as string);
-      const ids = slackMentionIds(text);
-      const users = new Map<string, MentionedUser>();
-      for (const userId of ids.users) {
-        const mentioned = await settled(findSender(client, userId));
-        if (mentioned) {
-          users.set(userId, { nick: puppets.nickIn(room, mentioned), jid: puppets.jidFor(mentioned).split('/')[0] });
-        }
-      }
-      const channels = new Map<string, string>();
-      for (const channelId of ids.channels) {
-        const name = await settled(findChannelName(client, channelId));
-        if (name) {
-          channels.set(channelId, name);
-        }
-      }
-      const groups = new Map<string, MentionedGroup>();
-      if (ids.groups.length > 0) {
-        const known = await mentionContext.userGroups.byId();
-        for (const groupId of ids.groups) {
-          const group = known.get(groupId);
-          if (group) {
-            groups.set(groupId, { handle: group.handle, jids: puppets.addressesOfSlackUsersIn(room, group.users) });
-          }
-        }
-      }
-      const everyone = ids.broadcast ? mentionContext.peopleIn(room) : [];
-      const { body, mentions } = slackToXmpp(text, { users, channels, everyone, groups, dates: mentionContext.dates });
-      const stanzaId = await puppets.speak(room, sender, body, mentions);
+      const textStanzaId = text ? await relayText(client, room, sender, text, relayContext) : undefined;
+      const files = await Promise.all(sharedFiles.map((file) => withFileInfo(client, file)));
+      const fileStanzaId =
+        files.length > 0
+          ? await shareSlackFiles(
+              room,
+              sender,
+              files,
+              puppets,
+              {
+                maxBytes: fileBridging.maxBytes,
+                download: downloadSlackFile(context.botToken ?? client.token ?? '', fileBridging.maxBytes),
+                upload: fileBridging.upload,
+              },
+              logger,
+            )
+          : undefined;
+      const stanzaId = textStanzaId ?? fileStanzaId;
       if (stanzaId && slackMessage.ts) {
         const threadTs = slackMessage.thread_ts !== slackMessage.ts ? slackMessage.thread_ts : undefined;
         messageIds

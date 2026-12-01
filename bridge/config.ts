@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { UploadServiceLocation } from './http-upload.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
 
@@ -17,8 +18,15 @@ export type LegacyBridge = {
   room: string;
 };
 
+export type FileConfig = {
+  maxBytes: number;
+  upload: UploadServiceLocation;
+  urlHosts: ReadonlySet<string>;
+};
+
 export type BridgeConfig = {
   xmpp: XmppConfig;
+  files: FileConfig;
   stateFile: string;
   messageIdsFile: string;
   avatarLinks?: AvatarLinks;
@@ -95,18 +103,45 @@ const readMentionConfig = (env: Env): MentionConfig => {
   return { timeZone, plainBroadcastChannels: new Set(channels) };
 };
 
-export const readBridgeConfig = (env: Env = process.env): BridgeConfig => ({
-  xmpp: {
-    service: env.XMPP_COMPONENT_SERVICE || 'xmpp://127.0.0.1:5347',
-    domain: requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase(),
-    password: readComponentPassword(env),
-    nick: env.XMPP_NICK || 'slack',
-    mucService: requireEnv(env, 'XMPP_MUC_SERVICE').toLowerCase(),
-    roomOwners: readList(env.XMPP_ROOM_OWNERS),
-  },
-  stateFile: readStateFile(env),
-  messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
-  avatarLinks: readAvatarLinks(env),
-  legacyBridge: readLegacyBridge(env),
-  mentions: readMentionConfig(env),
-});
+const DEFAULT_MAX_FILE_MB = 25;
+
+const readMaxFileBytes = (env: Env): number => {
+  const value = env.SLACKJAW_MAX_FILE_MB?.trim();
+  if (!value) {
+    return DEFAULT_MAX_FILE_MB * 1024 * 1024;
+  }
+  const megabytes = Number(value);
+  if (!Number.isFinite(megabytes) || megabytes <= 0) {
+    throw new Error(`SLACKJAW_MAX_FILE_MB must be a positive number of megabytes, not ${value}`);
+  }
+  return Math.floor(megabytes * 1024 * 1024);
+};
+
+const readFileConfig = (env: Env, componentDomain: string): FileConfig => {
+  const service = env.XMPP_UPLOAD_SERVICE?.trim().toLowerCase();
+  return {
+    maxBytes: readMaxFileBytes(env),
+    upload: service ? { service } : { discoverOn: componentDomain.slice(componentDomain.indexOf('.') + 1) },
+    urlHosts: new Set(readList(env.XMPP_FILE_URL_HOSTS)),
+  };
+};
+
+export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
+  const domain = requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase();
+  return {
+    xmpp: {
+      service: env.XMPP_COMPONENT_SERVICE || 'xmpp://127.0.0.1:5347',
+      domain,
+      password: readComponentPassword(env),
+      nick: env.XMPP_NICK || 'slack',
+      mucService: requireEnv(env, 'XMPP_MUC_SERVICE').toLowerCase(),
+      roomOwners: readList(env.XMPP_ROOM_OWNERS),
+    },
+    files: readFileConfig(env, domain),
+    stateFile: readStateFile(env),
+    messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
+    avatarLinks: readAvatarLinks(env),
+    legacyBridge: readLegacyBridge(env),
+    mentions: readMentionConfig(env),
+  };
+};

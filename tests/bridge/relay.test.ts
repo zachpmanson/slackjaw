@@ -75,6 +75,16 @@ describe('shouldRelaySlackMessage', () => {
     );
   });
 
+  it('relays shared files, with or without text', () => {
+    const file = { id: 'F1', name: 'a.png' };
+    assert.equal(
+      shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: '', subtype: 'file_share', files: [file] }, OWN),
+      true,
+    );
+    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', files: [file] }, OWN), true);
+    assert.equal(shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: '', files: [] }, OWN), false);
+  });
+
   it('relays thread replies sent to the channel', () => {
     assert.equal(
       shouldRelaySlackMessage({ channel: CHANNEL, user: 'U1', text: 'hi', subtype: 'thread_broadcast' }, OWN),
@@ -101,6 +111,14 @@ describe('readRoomMessage', () => {
       body: 'hello',
       mentions: [],
     });
+  });
+
+  it('reads the out-of-band link of a shared file', () => {
+    const oob = xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, 'https://chat.example.org/upload/a.png'));
+    assert.equal(
+      readRoomMessage(groupchat(`${ROOM}/alice`, 'https://chat.example.org/upload/a.png', oob), OWN_NICKS)?.oobUrl,
+      'https://chat.example.org/upload/a.png',
+    );
   });
 
   it('reads mention references, and drops other reference types and broken offsets', () => {

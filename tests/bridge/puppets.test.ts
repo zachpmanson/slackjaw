@@ -50,6 +50,11 @@ class FakeRooms implements PuppetRooms {
     this.calls.push(`send ${from}: ${body}${mentions.map((mention) => ` [${mention.jid}]`).join('')}`);
     return `stanza-${this.calls.length}`;
   }
+
+  async sendFile(_room: string, from: string, url: string) {
+    this.calls.push(`file ${from}: ${url}`);
+    return `stanza-${this.calls.length}`;
+  }
 }
 
 describe('puppet names', () => {
@@ -121,6 +126,22 @@ describe('Puppets', () => {
       rooms.calls.filter((call) => call.startsWith('send')),
       [`send zach@${DOMAIN}/slackjaw: one`, `send zach@${DOMAIN}/slackjaw: two`],
     );
+  });
+
+  it('shares a file as the sender, in order with their messages', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await Promise.all([
+      puppets.speak(ROOM, zach, 'look'),
+      puppets.shareFile(ROOM, zach, 'https://up.example.org/a.png'),
+    ]);
+    assert.deepEqual(rooms.calls, [
+      `grant member zach@${DOMAIN}`,
+      `join zach@${DOMAIN}/slackjaw as Zach`,
+      `send zach@${DOMAIN}/slackjaw: look`,
+      `file zach@${DOMAIN}/slackjaw: https://up.example.org/a.png`,
+    ]);
+    assert.equal(puppets.slackUserFor(`zach@${DOMAIN}`), 'U1');
   });
 
   it('changes nick when the Slack display name changes', async () => {

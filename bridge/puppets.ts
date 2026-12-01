@@ -10,7 +10,10 @@ export type SlackSender = {
   avatarUrl?: string;
 };
 
-export type PuppetRooms = Pick<XmppRooms, 'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send' | 'leaveAs'>;
+export type PuppetRooms = Pick<
+  XmppRooms,
+  'joinAs' | 'isPresent' | 'occupantsIn' | 'grant' | 'send' | 'sendFile' | 'leaveAs'
+>;
 
 export type PhotoHashes = (sender: SlackSender) => Promise<string | undefined>;
 
@@ -81,18 +84,30 @@ export class Puppets {
   }
 
   speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<string | undefined> {
+    return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions));
+  }
+
+  shareFile(room: string, sender: SlackSender, url: string): Promise<string | undefined> {
+    return this.sendAs(room, sender, (jid) => this.rooms.sendFile(room, jid, url));
+  }
+
+  private sendAs(
+    room: string,
+    sender: SlackSender,
+    send: (jid: string) => Promise<string | undefined>,
+  ): Promise<string | undefined> {
     const jid = this.jidFor(sender);
     if (sender.botId) {
       this.bots.set(bare(jid), sender);
     } else {
       this.userIds.set(bare(jid), sender.userId);
     }
-    const spoken = this.enqueue(room, jid, async () => {
+    const sent = this.enqueue(room, jid, async () => {
       await this.enter(room, jid, puppetNick(sender));
-      return this.rooms.send(room, jid, body, mentions);
+      return send(jid);
     });
     this.refreshPhoto(jid, sender);
-    return spoken;
+    return sent;
   }
 
   removeFrom(room: string, sender: SlackSender): Promise<void> {

@@ -9,6 +9,7 @@ import { findOwnIdentity, relayToXmpp } from '../../listeners/messages/relay-to-
 
 const CHANNEL = 'C0BRIDGE';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
+const noFiles = { maxBytes: 1024, upload: async () => 'https://upload.example.org/file' };
 const noMentionContext = {
   peopleIn: () => [],
   userGroups: new UserGroups(async () => [], silent),
@@ -66,9 +67,10 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
       recorded.push(relayed);
     },
   };
-  await relayToXmpp({ bridges, puppets, messageIds, own, mentions: noMentionContext })({
+  await relayToXmpp({ bridges, puppets, messageIds, own, mentions: noMentionContext, files: noFiles })({
     message: { channel: CHANNEL, ...message },
     client,
+    context: { botToken: 'xoxb-test' },
     logger: { error: (error: unknown) => errors.push(error) },
   } as never);
   assert.deepEqual(errors, []);
@@ -197,6 +199,24 @@ describe('relayToXmpp', () => {
     await relay({ user: 'U1', text: 'hi', ts: '1700000000.000400' }, fakeClient(), undefined, recorded);
     assert.deepEqual(recorded, []);
   });
+
+  it('records a message with only files under the ID of its first room message', async () => {
+    const recorded: RelayedMessage[] = [];
+    const spoken = await relay(
+      {
+        user: 'U1',
+        subtype: 'file_share',
+        text: '',
+        files: [{ id: 'F1', name: 'film.mov', size: 4096 }],
+        ts: '1700000000.000500',
+      },
+      fakeClient(),
+      'room-3',
+      recorded,
+    );
+    assert.equal(spoken[0]?.body, 'film.mov (4.0 KB, too large to bridge)');
+    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 'room-3', channel: CHANNEL, ts: '1700000000.000500' }]);
+  });
 });
 
 const DOMAIN = 'user.slack.example.org';
@@ -223,6 +243,10 @@ class FakeRooms implements PuppetRooms {
   async joinAs(room: string, jid: string, nick: string) {
     this.present.set(`${room} ${jid}`, nick);
     return 'joined' as const;
+  }
+
+  async sendFile() {
+    return undefined;
   }
 
   async leaveAs(room: string, jid: string) {
@@ -259,6 +283,7 @@ const relayMention = async (text: string, user = 'U1') => {
     puppets,
     messageIds: { record: async () => {} },
     own: { userId: 'U0SLACKJAW' },
+    files: noFiles,
     mentions: {
       peopleIn: (room) => (room === MENTION_ROOM ? ['zach@chat.example.org', `${MENTION_ROOM}/guest`] : []),
       userGroups: new UserGroups(async () => [{ id: 'S1', handle: 'eng', users: ['U2', 'U3'] }], silent),
