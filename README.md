@@ -92,6 +92,15 @@ Each bridge is one room, named after the channel when the bridge was made: `#gen
 
 The bridges are saved in a JSON state file, keyed by Slack channel ID. If the file can't be read, the bridge stops instead of starting over, because starting over would create a second room for every channel.
 
+## Message IDs
+
+The bridge remembers which Slack message is which room message, so that later features can say which message a reply, reaction or edit refers to on the other side. Each pair is a Slack channel and message timestamp (`ts`) and the room's message ID: the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) `<stanza-id>` the room adds when it archives a message.
+
+- Slack to XMPP: the bridge sends each message with an `<origin-id>`, and reads the room's ID from the copy the room sends back to the sender.
+- XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`.
+- Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
+- The pairs are saved in `message-ids.json`, next to the state file. Each room keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
+
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
@@ -151,6 +160,7 @@ nix build      # the package, as naboo runs it
 - `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
 - `bridge/avatars.ts` and `bridge/vcard-stanzas.ts`: Slack profile pictures as XMPP avatars.
 - `bridge/state-store.ts`: the state file.
+- `bridge/message-ids.ts` and `bridge/stanza-ids.ts`: which Slack message is which room message, and the message IDs in stanzas.
 - `bridge/relay.ts`: which messages to relay.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.

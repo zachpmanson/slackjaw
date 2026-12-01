@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { Logger } from '@slack/bolt';
 import { component } from '@xmpp/component';
 import type { XmppConfig } from './config.js';
@@ -19,6 +20,7 @@ import {
 } from './muc-stanzas.js';
 import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './occupants.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
+import { readReflection } from './stanza-ids.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
 export type JoinOutcome = 'joined' | 'created' | 'refused';
@@ -34,12 +36,13 @@ export type XmppRooms = {
   grantOwner: (room: string, jid: string) => Promise<void>;
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
-  send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<void>;
+  send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<string | undefined>;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   stop: () => Promise<void>;
 };
 
 const JOIN_TIMEOUT_MS = 15_000;
+const REFLECTION_TIMEOUT_MS = 15_000;
 const NICK_ATTEMPTS = 3;
 
 export const connectXmppRooms = async (
@@ -51,6 +54,7 @@ export const connectXmppRooms = async (
   const bridgeJid = `${config.domain}/slackjaw`;
   const occupants = new Map<string, Map<string, string>>();
   const pendingJoins = new Map<string, (result: JoinResult) => void>();
+  const pendingReflections = new Map<string, { room: string; from: string; settle: (stanzaId?: string) => void }>();
   const photoHashes = new Map<string, string>();
   const occupantDetails = new RoomOccupants();
   let wasOnline = false;
@@ -139,6 +143,14 @@ export const connectXmppRooms = async (
       }
       return;
     }
+    const reflection = readReflection(stanza);
+    const pending = reflection && pendingReflections.get(reflection.messageId);
+    if (reflection && pending && pending.room === reflection.room && pending.from === reflection.to) {
+      if (reflection.error) {
+        logger.warn(`XMPP room ${reflection.room} refused a message from ${reflection.to}: ${reflection.error}`);
+      }
+      pending.settle(reflection.stanzaId);
+    }
     if (to !== bridgeJid) {
       return;
     }
@@ -189,9 +201,29 @@ export const connectXmppRooms = async (
         await xmpp.send(leavePresence(jid, room, nick));
       }
     },
-    send: async (room, from, body, mentions = []) => {
-      await xmpp.send(groupchatMessage(from, room, body, mentions));
-    },
+    send: (room, from, body, mentions = []) =>
+      new Promise<string | undefined>((resolve, reject) => {
+        const id = randomUUID();
+        const timer = setTimeout(() => {
+          pendingReflections.delete(id);
+          logger.warn(`XMPP room ${room} did not reflect a message from ${from}`);
+          resolve(undefined);
+        }, REFLECTION_TIMEOUT_MS);
+        pendingReflections.set(id, {
+          room,
+          from,
+          settle: (stanzaId) => {
+            clearTimeout(timer);
+            pendingReflections.delete(id);
+            resolve(stanzaId);
+          },
+        });
+        xmpp.send(groupchatMessage(from, room, body, mentions, id)).catch((error) => {
+          clearTimeout(timer);
+          pendingReflections.delete(id);
+          reject(error);
+        });
+      }),
     answerVcards: (profileOf) => {
       xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {
         const to = String(context.stanza.attrs.to ?? '');

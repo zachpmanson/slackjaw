@@ -19,8 +19,14 @@ describe('readBridgeConfig', () => {
     assert.equal(config.xmpp.mucService, 'muc.slack.example.org');
     assert.equal(config.xmpp.nick, 'slack');
     assert.equal(config.stateFile, '/var/lib/slackjaw/bridges.json');
+    assert.equal(config.messageIdsFile, '/var/lib/slackjaw/message-ids.json');
     assert.deepEqual(config.xmpp.roomOwners, []);
     assert.equal(config.legacyBridge, undefined);
+  });
+
+  it('keeps the message IDs beside a custom state file', () => {
+    const config = readBridgeConfig({ ...BASE, SLACKJAW_STATE_FILE: '/srv/slackjaw/state/bridges.json' });
+    assert.equal(config.messageIdsFile, '/srv/slackjaw/state/message-ids.json');
   });
 
   it('reads the room owners as a list of bare JIDs', () => {

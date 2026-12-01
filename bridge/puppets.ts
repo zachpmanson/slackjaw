@@ -66,12 +66,12 @@ export class Puppets {
     return { byNick, byJid: this.userIds };
   }
 
-  speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<void> {
+  speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<string | undefined> {
     const jid = this.jidFor(sender);
     this.userIds.set(bare(jid), sender.userId);
     const spoken = this.enqueue(room, jid, async () => {
       await this.enter(room, jid, puppetNick(sender));
-      await this.rooms.send(room, jid, body, mentions);
+      return this.rooms.send(room, jid, body, mentions);
     });
     this.refreshPhoto(jid, sender);
     return spoken;
@@ -96,11 +96,14 @@ export class Puppets {
       .catch((error) => this.logger.warn(`Unable to find the avatar of ${jid}`, error));
   }
 
-  private enqueue(room: string, jid: string, task: () => Promise<void>): Promise<void> {
+  private enqueue<T>(room: string, jid: string, task: () => Promise<T>): Promise<T> {
     const key = `${room} ${jid}`;
     const previous = this.queues.get(key) ?? Promise.resolve();
     const next = previous.then(task, task);
-    const settled = next.catch(() => undefined);
+    const settled = next.then(
+      () => undefined,
+      () => undefined,
+    );
     this.queues.set(key, settled);
     settled.then(() => {
       if (this.queues.get(key) === settled) {
