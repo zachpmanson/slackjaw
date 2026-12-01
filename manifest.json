@@ -4,12 +4,12 @@
     "minor_version": 1
   },
   "display_information": {
-    "name": "slack-bridge",
+    "name": "slackjaw",
     "description": "Bridges every Slack channel it can see to its own XMPP room"
   },
   "features": {
     "bot_user": {
-      "display_name": "slack-bridge",
+      "display_name": "slackjaw",
       "always_online": true
     }
   },
