@@ -5,7 +5,7 @@ import { puppetLocalpart, puppetNick } from '../../bridge/puppets.js';
 import { type OwnSlackIdentity, type SlackMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
 import type { DateSettings } from '../../bridge/slack-dates.js';
 import type { SlackPeople } from '../../bridge/slack-people.js';
-import { findChannelName, findSender, settled } from '../messages/relay-to-xmpp.js';
+import { findChannelName, findSender, settled, withFileInfo } from '../messages/relay-to-xmpp.js';
 
 type DirectSlackMessage = SlackMessage & { channel_type?: string };
 
@@ -44,10 +44,11 @@ export const relayDirectMessage =
         }
       }
       const { body, mentions } = slackToXmpp(text, { users, channels, dates });
-      if (!body.trim()) {
+      const files = await Promise.all((slackMessage.files ?? []).map((file) => withFileInfo(client, file)));
+      if (!body.trim() && files.length === 0) {
         return;
       }
-      const outcome = await directMessages.fromSlack(sender, address, body, mentions);
+      const outcome = await directMessages.fromSlack(sender, address, body, mentions, files);
       if (outcome.kind !== 'sent') {
         await client.chat.postMessage({ channel: slackMessage.channel, text: slackHelpReply(outcome, allowedDomains) });
       }

@@ -128,8 +128,9 @@ XMPP to Slack:
 - A DM to slackjaw before anyone has written, or to an address that isn't allowed, gets a short help reply.
 - Only addresses on `XMPP_DIRECT_MESSAGE_DOMAINS` can message Slack people, and Slack people can only message those addresses. By default these are the domains of `XMPP_ROOM_OWNERS`; set it empty to turn direct messages off. Anyone else gets a `service-unavailable` error.
 - An address that is no Slack person gets an `item-not-found` error. The bridge looks people up with `users.list`, and lists again at most once a minute for an unknown name or after a profile change.
-- Chat states, receipts, errors and messages without a body are ignored, as are slackjaw's own posts.
-- Files and other bots' `bot-<id>` addresses are not bridged in direct messages.
+- Other bots' `bot-<id>` addresses (see [Other bots](#other-bots)) can't be messaged: Slack gives one app no useful way to send a direct message to another app's bot. A chat message to one gets a `feature-not-implemented` error with the text `Slack bots can't receive direct messages`.
+- Chat states, receipts, errors and messages without a body or an out-of-band link are ignored, as are slackjaw's own posts.
+- Files go both ways, as in rooms (see [Files](#files)). XMPP to Slack: a file link on one of `XMPP_FILE_URL_HOSTS` is uploaded into the person's DM with `File from <sender's address>`, or `<sender's address>: <caption>`, as its comment; other links are posted as a message. Slack to XMPP: each file a person sends in their DM with slackjaw is uploaded with HTTP File Upload, asking for the slot as their address, and sent to their XMPP partner as a chat message with an out-of-band link, after the message text. Files over `SLACKJAW_MAX_FILE_MB` or that fail go as their name and size.
 - Who each Slack person last talked to is saved in `direct-messages.json`, next to the state file.
 
 ## Which channels are bridged
@@ -218,7 +219,7 @@ Messages sent while the bridge was stopped or disconnected are relayed when it i
 - A message whose relay failed holds that side's position, and the next reconnect of either side catches up from there. A Slack message sent while only XMPP was down is relayed once XMPP is back.
 - Caught-up messages go through the same path as live ones (mentions, formatting, puppets, other bots, files and threads), and skip anything the bridge already relayed. Reactions in the room archive are skipped, not posted as text. Live messages wait until the catch-up for their bridge is done, so the order holds.
 - In XMPP, a caught-up Slack message carries a [XEP-0203](https://xmpp.org/extensions/xep-0203.html) `<delay>` with its Slack time, so clients show when it was sent.
-- In Slack, a caught-up room message starts with its time, `[today 9:05 AM]`, which Slack shows in each reader's time zone. A caught-up file upload has no time.
+- In Slack, a caught-up room message starts with its time, `[today 9:05 AM]`, which Slack shows in each reader's time zone. A caught-up file upload's comment starts with its time the same way.
 - It goes back at most `SLACKJAW_CATCH_UP_HOURS` (default 24) and relays at most `SLACKJAW_CATCH_UP_MESSAGES` (default 100) per side per bridge, the newest ones, and logs a warning when it skips older ones. `SLACKJAW_CATCH_UP_MESSAGES=0` turns catching up off.
 - Reading a room archive needs MAM on the room. The bridge's own rooms have it. In a room it only joined, such as `XMPP_ROOM`, ejabberd lets any occupant of an open room read the archive, and only members of a members-only room.
 - If `catch-up.json` can't be read, the bridge stops; delete the file to start from now.

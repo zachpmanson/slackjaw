@@ -7,10 +7,21 @@ import { relayDirectMessage } from '../../listeners/direct-messages/index.js';
 const OWN = { userId: 'U0SLACKJAW', botId: 'B0SLACKJAW', appId: 'A0SLACKJAW' };
 
 const relay = async (message: object) => {
-  const sent: { userId: string; address?: string; body: string }[] = [];
+  const sent: { userId: string; address?: string; body: string; files?: string[] }[] = [];
   const directMessages = {
-    fromSlack: async (sender: SlackSender, address: string | undefined, body: string) => {
-      sent.push({ userId: sender.userId, address, body });
+    fromSlack: async (
+      sender: SlackSender,
+      address: string | undefined,
+      body: string,
+      _mentions: unknown,
+      files: { id: string }[],
+    ) => {
+      sent.push({
+        userId: sender.userId,
+        address,
+        body,
+        ...(files.length ? { files: files.map(({ id }) => id) } : {}),
+      });
       return { kind: 'sent', to: address ?? 'zach@chat.example.org' };
     },
   } as unknown as DirectMessages;
@@ -48,11 +59,14 @@ describe('relayDirectMessage', () => {
     assert.deepEqual(await relay({ user: 'U0SLACKJAW', text: 'Start your message with an address' }), []);
   });
 
-  it('skips posts from other bots and messages with only files', async () => {
+  it('skips posts from other bots', async () => {
     assert.deepEqual(await relay({ subtype: 'bot_message', bot_id: 'B0OTHER', text: 'hi' }), []);
+  });
+
+  it('sends a person’s files with their DM', async () => {
     assert.deepEqual(
       await relay({ user: 'U1', subtype: 'file_share', text: '', files: [{ id: 'F1', name: 'a.png' }] }),
-      [],
+      [{ userId: 'U1', address: undefined, body: '', files: ['F1'] }],
     );
   });
 });

@@ -19,7 +19,7 @@
 - `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
 - `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
 - `bridge/downloads.ts`: size-capped downloads.
-- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages, their stanzas, and who each Slack person last talked to.
+- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages and their files, their stanzas and refusals, and who each Slack person last talked to.
 - `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
 - `bridge/threads.ts`: threads and replies in both directions.
 - `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.

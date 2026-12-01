@@ -14,6 +14,7 @@ import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
 import { relayToSlack } from './bridge/relay-to-slack.js';
 import { slackDirectory } from './bridge/slack-directory.js';
+import { downloadSlackFile } from './bridge/slack-files.js';
 import { slackHistory } from './bridge/slack-history.js';
 import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
@@ -73,6 +74,12 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       async (sender) => (await avatars.of(sender))?.hash,
     );
     const people = new SlackPeople(listSlackPeople(app.client), config.xmpp.domain);
+    const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
+    const xmppFileUploads = {
+      files: app.client.files,
+      urlHosts: config.files.urlHosts,
+      maxBytes: config.files.maxBytes,
+    };
     const directMessages = new DirectMessages({
       domain: config.xmpp.domain,
       allowedDomains: config.directMessages.allowedDomains,
@@ -91,6 +98,12 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         },
       },
       xmpp: { send: (stanza) => rooms.sendStanza(stanza) },
+      fileUploads: xmppFileUploads,
+      fileSharing: {
+        maxBytes: config.files.maxBytes,
+        download: downloadSlackFile(process.env.SLACK_BOT_TOKEN ?? '', config.files.maxBytes),
+        upload: (from, file) => upload.upload(from, file),
+      },
       logger: app.logger,
     });
     rooms.answerDirectMessages((stanza) => directMessages.fromXmpp(stanza));
@@ -112,7 +125,6 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         logger: app.logger,
       }),
     );
-    const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
     const relayContext: RelayContext = {
       bridges,
       puppets,
@@ -137,7 +149,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       messageIds,
       rootInSlack: rootInSlack(app.client),
       postMessage: (post) => app.client.chat.postMessage(post),
-      files: { files: app.client.files, urlHosts: config.files.urlHosts, maxBytes: config.files.maxBytes },
+      files: xmppFileUploads,
       broadcastsIn: (channel) => !config.mentions.plainBroadcastChannels.has(channel),
       userGroupHandles: () => userGroups.handles(),
       avatarLinks: config.avatarLinks,
