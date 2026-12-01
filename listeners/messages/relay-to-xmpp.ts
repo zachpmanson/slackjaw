@@ -95,7 +95,7 @@ export const findOwnIdentity = async (client: SlackClient): Promise<OwnSlackIden
   return { userId, botId, appId };
 };
 
-const findChannelName = async (client: SlackClient, channelId: string): Promise<string | undefined> => {
+export const findChannelName = async (client: SlackClient, channelId: string): Promise<string | undefined> => {
   const known = channelNames.get(channelId);
   if (known) {
     return known;
@@ -107,7 +107,7 @@ const findChannelName = async (client: SlackClient, channelId: string): Promise<
   return channel?.name;
 };
 
-const settled = async <T>(lookup: Promise<T>): Promise<T | undefined> => {
+export const settled = async <T>(lookup: Promise<T>): Promise<T | undefined> => {
   try {
     return await lookup;
   } catch {

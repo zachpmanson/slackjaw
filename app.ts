@@ -3,6 +3,8 @@ import 'dotenv/config';
 import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
+import { DirectMessages } from './bridge/direct-messages.js';
+import { DirectPartners } from './bridge/direct-partners.js';
 import { HttpUpload } from './bridge/http-upload.js';
 import { xmppToSlack } from './bridge/mentions.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
@@ -10,10 +12,12 @@ import { avatarUrl } from './bridge/occupants.js';
 import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
+import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { relayXmppFile } from './bridge/xmpp-files.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
+import directMessageListeners from './listeners/direct-messages/index.js';
 import registerListeners from './listeners/index.js';
 import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
 
@@ -88,9 +92,31 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       app.logger,
       async (sender) => (await avatars.of(sender))?.hash,
     );
+    const people = new SlackPeople(listSlackPeople(app.client), config.xmpp.domain);
+    const directMessages = new DirectMessages({
+      domain: config.xmpp.domain,
+      allowedDomains: config.directMessages.allowedDomains,
+      people,
+      partners: await DirectPartners.load(config.directMessages.stateFile, app.logger),
+      slack: {
+        openDm: async (userId) => {
+          const { channel } = await app.client.conversations.open({ users: userId });
+          if (!channel?.id) {
+            throw new Error(`Slack opened no direct message with ${userId}`);
+          }
+          return channel.id;
+        },
+        post: async (channel, text, username) => {
+          await app.client.chat.postMessage({ channel, text, username });
+        },
+      },
+      xmpp: { send: (stanza) => rooms.sendStanza(stanza) },
+      logger: app.logger,
+    });
+    rooms.answerDirectMessages((stanza) => directMessages.fromXmpp(stanza));
     rooms.answerVcards((jid) =>
       puppetProfile(jid, {
-        slackUserFor: (puppet) => puppets.slackUserFor(puppet),
+        slackUserFor: (puppet) => puppets.slackUserFor(puppet) ?? people.userFor(puppet),
         slackBotFor: (puppet) => puppets.slackBotFor(puppet),
         findSender: (userId) => findSender(app.client, userId),
         avatars,
@@ -117,6 +143,14 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         maxBytes: config.files.maxBytes,
         upload: (from, file) => upload.upload(from, file),
       },
+    });
+    directMessageListeners.register(app, {
+      directMessages,
+      people,
+      componentDomain: config.xmpp.domain,
+      allowedDomains: config.directMessages.allowedDomains,
+      own,
+      dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
     });
     await app.start();
     try {

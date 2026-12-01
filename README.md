@@ -5,6 +5,7 @@ Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC
 - Slack to XMPP: each message from a person in a bridged channel goes to its room from `<slack username>@<XMPP_COMPONENT_DOMAIN>`, with their Slack display name as nick.
 - Slack to XMPP: each message from another app or incoming webhook goes to its room from `bot-<bot id>@<XMPP_COMPONENT_DOMAIN>`, with the bot's name as nick. See [Other bots](#other-bots).
 - XMPP to Slack: each live message in a bridged room goes to its channel, posted under the sender's nick.
+- Direct messages: an XMPP chat message to a Slack person's address reaches them as a Slack DM from slackjaw, and their reply goes back from their address. See [Direct messages](#direct-messages).
 - The bridge skips its own messages on both sides, Slack edits and deletes, and the room history that XMPP replays on join.
 
 Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/component`](https://github.com/xmppjs/xmpp.js).
@@ -126,6 +127,18 @@ XMPP to Slack:
 - The file shows as uploaded by the app, not under the sender's nick and avatar: Slack file uploads can't set those.
 - Links to other hosts, files over the cap and files that fail are posted as an ordinary message with the link.
 
+## Direct messages
+
+- XMPP to Slack: a chat message to `<slack username>@<XMPP_COMPONENT_DOMAIN>` (with or without a resource) reaches that person as a DM from slackjaw, posted under the sender's bare address. Formatting and mentions convert as in rooms.
+- Slack to XMPP: a person's message in their DM with slackjaw goes, from their own address, to the XMPP address that last messaged them through slackjaw or that they last wrote to.
+- To write to someone else, start the message with their address and a colon: `zach@chat.example.org: lunch?` (a leading `@` is fine). Later messages keep going to that address until someone else messages them.
+- A DM to slackjaw before anyone has written, or to an address that isn't allowed, gets a short help reply.
+- Only addresses on `XMPP_DIRECT_MESSAGE_DOMAINS` can message Slack people, and Slack people can only message those addresses. By default these are the domains of `XMPP_ROOM_OWNERS`; set it empty to turn direct messages off. Anyone else gets a `service-unavailable` error.
+- An address that is no Slack person gets an `item-not-found` error. The bridge looks people up with `users.list`, and lists again at most once a minute for an unknown name or after a profile change.
+- Chat states, receipts, errors and messages without a body are ignored, as are slackjaw's own posts.
+- Files and other bots' `bot-<id>` addresses are not bridged in direct messages.
+- Who each Slack person last talked to is saved in `direct-messages.json`, next to the state file.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -214,6 +227,7 @@ The bridge remembers which Slack message is which room message, so that later fe
 | `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                               |
 | `XMPP_AVATAR_URL_BASE`         | Optional. `https://chat.example.org/avatar`; serves `/<bare JID>` as that account's avatar  |
 | `XMPP_AVATAR_DOMAINS`          | Optional. `chat.example.org`; senders from these domains get their avatar in Slack          |
+| `XMPP_DIRECT_MESSAGE_DOMAINS`  | Optional. `chat.example.org`; who may DM Slack people. Default: room owners' domains        |
 | `SLACKJAW_MAX_FILE_MB`         | Optional. `25` (default), the largest file bridged in either direction                      |
 | `XMPP_UPLOAD_SERVICE`          | Optional. `upload.chat.example.org`; default: found by service discovery                    |
 | `XMPP_FILE_URL_HOSTS`          | Optional. `chat.example.org`; links to these hosts from XMPP are uploaded to Slack as files |
@@ -251,9 +265,13 @@ nix build      # the package, as naboo runs it
 - `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
 - `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
 - `bridge/downloads.ts`: size-capped downloads.
+- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages, their stanzas, and who each Slack person last talked to.
+- `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
+- `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
+- `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
 - `assets/icon.png`: the Slack app icon.
 
 ## Not done yet
@@ -261,4 +279,5 @@ nix build      # the package, as naboo runs it
 - Threads: thread replies stay in Slack unless they are also sent to the channel.
 - Edits, deletes and reactions are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.
+- Direct messages from XMPP show the app icon, not the sender's avatar.
 - Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

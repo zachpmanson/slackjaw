@@ -57,9 +57,9 @@ export const loadState = async (path: string): Promise<BridgeState> => {
   }
 };
 
-export const createStateWriter = (path: string) => {
+export const createStateWriter = <State = BridgeState>(path: string) => {
   let queue: Promise<void> = Promise.resolve();
-  return (state: BridgeState): Promise<void> => {
+  return (state: State): Promise<void> => {
     const text = `${JSON.stringify(state, null, 2)}\n`;
     const write = async () => {
       const temporary = `${path}.tmp`;

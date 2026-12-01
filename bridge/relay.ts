@@ -67,7 +67,7 @@ export const decodeSlackEntities = (text: string): string =>
 export const escapeForSlack = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-const readMentions = (stanza: Element): XmppMention[] =>
+export const readMentions = (stanza: Element): XmppMention[] =>
   stanza
     .getChildren('reference', 'urn:xmpp:reference:0')
     .filter((reference) => reference.attrs.type === 'mention' && String(reference.attrs.uri ?? '').startsWith('xmpp:'))

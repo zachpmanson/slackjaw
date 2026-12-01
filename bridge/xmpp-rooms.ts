@@ -45,6 +45,8 @@ export type XmppRooms = {
   sendFile: (room: string, from: string, url: string) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
+  answerDirectMessages: (handler: (stanza: Element) => Promise<void>) => void;
+  sendStanza: (stanza: Element) => Promise<void>;
   stop: () => Promise<void>;
 };
 
@@ -65,6 +67,7 @@ export const connectXmppRooms = async (
   const photoHashes = new Map<string, string>();
   const occupantDetails = new RoomOccupants();
   let wasOnline = false;
+  let onDirectMessage: ((stanza: Element) => Promise<void>) | undefined;
 
   const occupantsOf = (room: string) => {
     let roomOccupants = occupants.get(room);
@@ -159,6 +162,9 @@ export const connectXmppRooms = async (
       pending.settle(reflection.stanzaId);
     }
     if (to !== bridgeJid) {
+      if (onDirectMessage && stanza.is('message')) {
+        await onDirectMessage(stanza).catch((error) => logger.error('Unable to relay XMPP direct message', error));
+      }
       return;
     }
     const message = readRoomMessage(stanza, ownNicks());
@@ -259,6 +265,12 @@ export const connectXmppRooms = async (
           return vcard();
         }
       });
+    },
+    answerDirectMessages: (handler) => {
+      onDirectMessage = handler;
+    },
+    sendStanza: async (stanza) => {
+      await xmpp.send(stanza);
     },
     stop: async () => {
       await xmpp.stop();
