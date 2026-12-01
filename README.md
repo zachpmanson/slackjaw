@@ -33,8 +33,8 @@ The bridges are saved in a JSON state file, keyed by Slack channel ID. If the fi
 
 | Variable               | Example                                                                          |
 | ---------------------- | -------------------------------------------------------------------------------- |
-| `SLACK_BOT_TOKEN`      | `xoxb-…` (only for `npm start`)                                                  |
-| `SLACK_APP_TOKEN`      | `xapp-…`, scope `connections:write` (only for `npm start`)                       |
+| `SLACK_BOT_TOKEN`      | `xoxb-…` (only for `pnpm start`)                                                 |
+| `SLACK_APP_TOKEN`      | `xapp-…`, scope `connections:write` (only for `pnpm start`)                      |
 | `XMPP_SERVICE`         | `xmpps://chat.example.org:5223` or `wss://chat.example.org/ws`                   |
 | `XMPP_DOMAIN`          | `chat.example.org`                                                               |
 | `XMPP_USERNAME`        | `slack-bridge`                                                                   |
@@ -50,8 +50,9 @@ The bridges are saved in a JSON state file, keyed by Slack channel ID. If the fi
 
 ```sh
 slack run      # development, with the Slack CLI
-npm run build && npm start
-npm test       # build, lint, tests
+pnpm build && pnpm start
+pnpm test      # build, lint, tests
+nix build      # the package, as naboo runs it
 ```
 
 ## Layout

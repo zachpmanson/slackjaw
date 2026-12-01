@@ -8,9 +8,9 @@
     "build": "tsc",
     "build:watch": "tsc --watch",
     "start": "node ./dist/app.js",
-    "lint": "npx @biomejs/biome check .",
-    "lint:fix": "npx @biomejs/biome check --write .",
-    "test": "npm run build && npm run lint && node --import tsx --test"
+    "lint": "biome check .",
+    "lint:fix": "biome check --write .",
+    "test": "pnpm build && pnpm lint && node --import tsx --test"
   },
   "author": "Slack Technologies, LLC",
   "license": "MIT",
@@ -36,7 +36,9 @@
     "@biomejs/biome": "^2.6.4",
     "@slack/cli-hooks": "^2.0.0",
     "@types/xmpp__client": "^0.14.1",
+    "@types/xmpp__xml": "^0.14.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
-  }
+  },
+  "packageManager": "pnpm@11.27.0"
 }

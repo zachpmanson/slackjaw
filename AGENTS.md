@@ -16,7 +16,7 @@ Slack skills are pre-installed in `.agents/skills` (and `.claude/skills` for Cla
 
 ## Before you finish
 
-Run `npm test`, which builds, lints, and runs the tests. CI runs the same on every PR.
+Run `pnpm test`, which builds, lints, and runs the tests. CI runs the same on every PR.
 
 ## Code Style
 
