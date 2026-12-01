@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
@@ -35,6 +36,8 @@ export type BridgeConfig = {
   stateFile: string;
   messageIdsFile: string;
   directMessages: DirectMessageConfig;
+  positionsFile: string;
+  catchUp: CatchUpLimits;
   avatarLinks?: AvatarLinks;
   legacyBridge?: LegacyBridge;
   mentions: MentionConfig;
@@ -87,6 +90,23 @@ const readAvatarLinks = (env: Env): AvatarLinks | undefined => {
   }
   return { urlBase, domains: new Set(domains) };
 };
+
+const readCount = (env: Env, name: string, fallback: number): number => {
+  const value = env[name]?.trim();
+  if (!value) {
+    return fallback;
+  }
+  const count = Number(value);
+  if (!Number.isFinite(count) || count < 0) {
+    throw new Error(`${name} must be a number of 0 or more`);
+  }
+  return count;
+};
+
+const readCatchUp = (env: Env): CatchUpLimits => ({
+  maxAgeMs: readCount(env, 'SLACKJAW_CATCH_UP_HOURS', 24) * 3_600_000,
+  maxMessages: Math.floor(readCount(env, 'SLACKJAW_CATCH_UP_MESSAGES', 100)),
+});
 
 const readLegacyBridge = (env: Env): LegacyBridge | undefined => {
   const channel = env.SLACK_BRIDGE_CHANNEL;
@@ -158,6 +178,8 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     stateFile: readStateFile(env),
     directMessages: readDirectMessageConfig(env),
     messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
+    positionsFile: join(dirname(readStateFile(env)), 'catch-up.json'),
+    catchUp: readCatchUp(env),
     avatarLinks: readAvatarLinks(env),
     legacyBridge: readLegacyBridge(env),
     mentions: readMentionConfig(env),

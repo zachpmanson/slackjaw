@@ -1,7 +1,10 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
+import type { Element } from '@xmpp/xml';
 import { slackAvatarUrl } from '../../bridge/avatars.js';
-import type { Bridges } from '../../bridge/bridges.js';
+import type { BridgeLogger, Bridges } from '../../bridge/bridges.js';
+import type { CatchUp } from '../../bridge/catch-up.js';
 import type { UploadedFile } from '../../bridge/http-upload.js';
+import { delay } from '../../bridge/mam-stanzas.js';
 import { type MentionedGroup, type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
 import type { MessageIds } from '../../bridge/message-ids.js';
 import { slackMessageText } from '../../bridge/message-text.js';
@@ -45,8 +48,14 @@ export type RelayContext = {
   own: OwnSlackIdentity;
   mentions: MentionContext;
   files: FileBridging;
+  componentDomain: string;
   roots?: ThreadRoots;
+  order?: LiveOrder;
 };
+
+export type LiveOrder = Pick<CatchUp, 'slackLive'>;
+
+const unordered: LiveOrder = { slackLive: (_message, relay) => relay() };
 
 type BotInfo = { name?: string; appId?: string; avatarUrl?: string };
 
@@ -198,6 +207,7 @@ const relayText = async (
   slackMessage: SlackMessage,
   { puppets, messageIds, mentions: mentionContext }: RelayContext,
   roots: ThreadRoots,
+  delayed: Element[],
 ): Promise<string | undefined> => {
   const ids = slackMentionIds(text);
   const users = new Map<string, MentionedUser>();
@@ -232,7 +242,7 @@ const relayText = async (
     messageIds,
     roots,
   });
-  const stanzaId = await puppets.speak(room, sender, body, mentions, extra);
+  const stanzaId = await puppets.speak(room, sender, body, mentions, [...extra, ...delayed]);
   if (!rootOfReply(slackMessage) && slackMessage.ts) {
     roots.remember(slackMessage.channel, slackMessage.ts, {
       nick: puppets.nickIn(room, sender),
@@ -242,58 +252,79 @@ const relayText = async (
   return stanzaId;
 };
 
-export const relayToXmpp = (relayContext: RelayContext) => {
+export const relaySlackMessage = (
+  relayContext: RelayContext,
+  client: SlackClient,
+  logger: BridgeLogger,
+  token: string | undefined = client.token,
+) => {
   const roots = relayContext.roots ?? new ThreadRoots();
-  return async ({ message, client, context, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
-    const { bridges, puppets, messageIds, own, files: fileBridging } = relayContext;
-    const slackMessage = message as SlackMessage;
+  return async (slackMessage: SlackMessage, sentAt?: Date): Promise<void> => {
+    const { bridges, puppets, messageIds, own, files: fileBridging, componentDomain } = relayContext;
     const room = bridges.roomFor(slackMessage.channel);
     if (!room || !shouldRelaySlackMessage(slackMessage, own)) {
       return;
     }
-    try {
-      const text = slackMessageText(slackMessage);
-      const sharedFiles = slackMessage.files ?? [];
-      if (!text && sharedFiles.length === 0) {
-        return;
-      }
-      const sender = slackMessage.bot_id
-        ? await findBotSender(client, slackMessage)
-        : await findSender(client, slackMessage.user as string);
-      const thread = threadOf(slackMessage);
-      const textStanzaId = text
-        ? await relayText(client, room, sender, text, slackMessage, relayContext, roots)
-        : undefined;
-      const files = await Promise.all(sharedFiles.map((file) => withFileInfo(client, file)));
-      const fileStanzaId =
-        files.length > 0
-          ? await shareSlackFiles(
-              room,
-              sender,
-              files,
-              puppets,
-              {
-                maxBytes: fileBridging.maxBytes,
-                download: downloadSlackFile(context.botToken ?? client.token ?? '', fileBridging.maxBytes),
-                upload: fileBridging.upload,
-              },
-              logger,
-              thread ? [threadElement(thread)] : [],
-            )
-          : undefined;
-      const stanzaId = textStanzaId ?? fileStanzaId;
-      const threadTs = rootOfReply(slackMessage);
-      if (stanzaId && slackMessage.ts) {
-        messageIds
-          .record({
+    const text = slackMessageText(slackMessage);
+    const sharedFiles = slackMessage.files ?? [];
+    if (!text && sharedFiles.length === 0) {
+      return;
+    }
+    const sender = slackMessage.bot_id
+      ? await findBotSender(client, slackMessage)
+      : await findSender(client, slackMessage.user as string);
+    const thread = threadOf(slackMessage);
+    const delayed = sentAt ? [delay(sentAt, componentDomain)] : [];
+    const textStanzaId = text
+      ? await relayText(client, room, sender, text, slackMessage, relayContext, roots, delayed)
+      : undefined;
+    const files = await Promise.all(sharedFiles.map((file) => withFileInfo(client, file)));
+    const fileStanzaId =
+      files.length > 0
+        ? await shareSlackFiles(
             room,
-            stanzaId,
-            channel: slackMessage.channel,
-            ts: slackMessage.ts,
-            ...(threadTs ? { threadTs } : {}),
-          })
-          .catch((error) => logger.warn('Unable to save message IDs', error));
-      }
+            sender,
+            files,
+            puppets,
+            {
+              maxBytes: fileBridging.maxBytes,
+              download: downloadSlackFile(token ?? '', fileBridging.maxBytes),
+              upload: fileBridging.upload,
+            },
+            logger,
+            [...(thread ? [threadElement(thread)] : []), ...delayed],
+          )
+        : undefined;
+    const stanzaId = textStanzaId ?? fileStanzaId;
+    const threadTs = rootOfReply(slackMessage);
+    if (stanzaId && slackMessage.ts) {
+      messageIds
+        .record({
+          room,
+          stanzaId,
+          channel: slackMessage.channel,
+          ts: slackMessage.ts,
+          ...(threadTs ? { threadTs } : {}),
+        })
+        .catch((error) => logger.warn('Unable to save message IDs', error));
+    }
+  };
+};
+
+export const relayToXmpp = (relayContext: RelayContext) => {
+  const order = relayContext.order ?? unordered;
+  const context = { ...relayContext, roots: relayContext.roots ?? new ThreadRoots() };
+  return async ({
+    message,
+    client,
+    context: bolt,
+    logger,
+  }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
+    const slackMessage = message as SlackMessage;
+    try {
+      await order.slackLive(slackMessage, () =>
+        relaySlackMessage(context, client, logger, bolt.botToken ?? client.token)(slackMessage),
+      );
     } catch (error) {
       logger.error(error);
     }

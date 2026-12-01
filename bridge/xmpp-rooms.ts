@@ -4,6 +4,13 @@ import { component } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 import type { XmppConfig } from './config.js';
 import { fileMessage } from './file-stanzas.js';
+import {
+  type ArchiveFin,
+  type ArchiveRequest,
+  archiveQuery,
+  readArchivedStanza,
+  readArchiveFin,
+} from './mam-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import {
   type Affiliation,
@@ -24,10 +31,18 @@ import {
 import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './occupants.js';
 import { isReactionsMessage, type RoomReactions, reactionsMessage, readRoomReactions } from './reactions.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
-import { readReflection } from './stanza-ids.js';
+import { readReflection, readStanzaId } from './stanza-ids.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
 export type JoinOutcome = 'joined' | 'created' | 'refused';
+
+export type ArchivedRoomMessage = {
+  stanzaId: string;
+  sentAt: Date;
+  message?: RoomMessage;
+};
+
+export type ArchivePage = ArchiveFin & { messages: ArchivedRoomMessage[] };
 
 export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
@@ -53,6 +68,8 @@ export type XmppRooms = {
   request: (iq: Element) => Promise<Element>;
   react: (room: string, from: string, messageId: string, reactions: string[]) => Promise<void>;
   onReactions: (handler: (reactions: RoomReactions) => Promise<void>) => void;
+  queryArchive: (room: string, request: ArchiveRequest) => Promise<ArchivePage>;
+  onReconnect: (listener: (rejoined: Promise<void>) => void) => void;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   answerDirectMessages: (handler: (stanza: Element) => Promise<void>) => void;
   sendStanza: (stanza: Element) => Promise<void>;
@@ -67,6 +84,7 @@ export const connectXmppRooms = async (
   config: XmppConfig,
   onRoomMessage: (message: RoomMessage) => Promise<void>,
   logger: Logger,
+  onUnrelayed: (room: string, stanzaId: string) => void = () => {},
 ): Promise<XmppRooms> => {
   const xmpp = component({ service: config.service, domain: config.domain, password: config.password });
   const bridgeJid = `${config.domain}/slackjaw`;
@@ -76,6 +94,8 @@ export const connectXmppRooms = async (
   const photoHashes = new Map<string, string>();
   const occupantDetails = new RoomOccupants();
   let onRoomReactions: ((reactions: RoomReactions) => Promise<void>) | undefined;
+  const archiveQueries = new Map<string, { room: string; messages: ArchivedRoomMessage[] }>();
+  const reconnectListeners: ((rejoined: Promise<void>) => void)[] = [];
   let wasOnline = false;
   let onDirectMessage: ((stanza: Element) => Promise<void>) | undefined;
 
@@ -144,8 +164,16 @@ export const connectXmppRooms = async (
     );
     occupants.clear();
     occupantDetails.clear();
-    for (const { room, jid, nick } of previous) {
-      joinAs(room, jid, nick).catch((error) => logger.error(`Unable to rejoin XMPP room ${room} as ${jid}`, error));
+    const rejoined = Promise.all(
+      previous.map(({ room, jid, nick }) =>
+        joinAs(room, jid, nick).then(
+          () => undefined,
+          (error) => logger.error(`Unable to rejoin XMPP room ${room} as ${jid}`, error),
+        ),
+      ),
+    ).then(() => undefined);
+    for (const listener of reconnectListeners) {
+      listener(rejoined);
     }
   });
   xmpp.on('stanza', async (stanza) => {
@@ -178,6 +206,11 @@ export const connectXmppRooms = async (
       return;
     }
     if (isReactionsMessage(stanza)) {
+      const room = bareJid(String(stanza.attrs.from ?? ''));
+      const stanzaId = readStanzaId(stanza, room);
+      if (stanzaId) {
+        onUnrelayed(room, stanzaId);
+      }
       const reactions = readRoomReactions(stanza, ownNicks());
       try {
         if (reactions && onRoomReactions) {
@@ -188,8 +221,27 @@ export const connectXmppRooms = async (
       }
       return;
     }
+    const archived = readArchivedStanza(stanza);
+    const query = archived && archiveQueries.get(archived.queryId);
+    if (archived && query && bareJid(String(stanza.attrs.from ?? '')) === query.room) {
+      const fromBridge = !!archived.realJid && domainOf(archived.realJid) === config.domain;
+      const message =
+        fromBridge || isReactionsMessage(archived.message) ? null : readRoomMessage(archived.message, ownNicks());
+      query.messages.push({
+        stanzaId: archived.stanzaId,
+        sentAt: archived.sentAt,
+        ...(message ? { message: { ...message, stanzaId: archived.stanzaId } } : {}),
+      });
+      return;
+    }
     const message = readRoomMessage(stanza, ownNicks());
     if (!message) {
+      const room =
+        stanza.is('message') && stanza.attrs.type === 'groupchat' && bareJid(String(stanza.attrs.from ?? ''));
+      const stanzaId = room && readStanzaId(stanza, room);
+      if (room && stanzaId) {
+        onUnrelayed(room, stanzaId);
+      }
       return;
     }
     try {
@@ -281,6 +333,20 @@ export const connectXmppRooms = async (
     },
     onReactions: (handler) => {
       onRoomReactions = handler;
+    },
+    queryArchive: async (room, request) => {
+      const queryId = randomUUID();
+      const messages: ArchivedRoomMessage[] = [];
+      archiveQueries.set(queryId, { room, messages });
+      try {
+        const fin = readArchiveFin(await xmpp.iqCaller.request(archiveQuery(bridgeJid, room, queryId, request)));
+        return { ...fin, messages };
+      } finally {
+        archiveQueries.delete(queryId);
+      }
+    },
+    onReconnect: (listener) => {
+      reconnectListeners.push(listener);
     },
     answerVcards: (profileOf) => {
       xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {

@@ -1,35 +1,42 @@
-import { App, LogLevel } from '@slack/bolt';
+import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import 'dotenv/config';
 import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
+import { CatchUp } from './bridge/catch-up.js';
 import { readBridgeConfig } from './bridge/config.js';
 import { DirectMessages } from './bridge/direct-messages.js';
 import { DirectPartners } from './bridge/direct-partners.js';
 import { HttpUpload } from './bridge/http-upload.js';
-import { xmppToSlack } from './bridge/mentions.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
-import { avatarUrl } from './bridge/occupants.js';
+import { createPositionWriter, loadPositions, Positions } from './bridge/positions.js';
 import { Puppets } from './bridge/puppets.js';
 import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
+import { relayToSlack } from './bridge/relay-to-slack.js';
 import { slackDirectory } from './bridge/slack-directory.js';
+import { slackHistory } from './bridge/slack-history.js';
 import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
-import { rootInSlack, slackThreadFor } from './bridge/threads.js';
+import { rootInSlack, ThreadRoots } from './bridge/threads.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
-import { relayXmppFile } from './bridge/xmpp-files.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import directMessageListeners from './listeners/direct-messages/index.js';
 import registerListeners from './listeners/index.js';
-import { findOwnIdentity, findSender } from './listeners/messages/relay-to-xmpp.js';
+import {
+  findOwnIdentity,
+  findSender,
+  type RelayContext,
+  relaySlackMessage,
+} from './listeners/messages/relay-to-xmpp.js';
 import { relayReactionsToSlack } from './listeners/reactions/relay-to-slack.js';
 
 const config = readBridgeConfig();
 
+const receiver = new SocketModeReceiver({ appToken: process.env.SLACK_APP_TOKEN ?? '', logLevel: LogLevel.INFO });
+
 const app = new App({
   token: process.env.SLACK_BOT_TOKEN,
-  socketMode: true,
-  appToken: process.env.SLACK_APP_TOKEN,
+  receiver,
   logLevel: LogLevel.INFO,
 });
 
@@ -42,52 +49,16 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       await loadMessageIds(config.messageIdsFile),
       createMessageIdWriter(config.messageIdsFile),
     );
+    const positions = new Positions(
+      await loadPositions(config.positionsFile),
+      createPositionWriter(config.positionsFile),
+    );
+    const own = await findOwnIdentity(app.client);
     const rooms = await connectXmppRooms(
       config.xmpp,
-      async (message) => {
-        const { room, nick, stanzaId } = message;
-        const channel = bridges.channelFor(room);
-        if (!channel) {
-          return;
-        }
-        const { threadTs, body, mentions } = await slackThreadFor(message, channel, {
-          messageIds,
-          rootInSlack: rootInSlack(app.client),
-        });
-        const slackUsers = puppets.slackUsersIn(room);
-        const sharedFile = await relayXmppFile(
-          { nick, body, oobUrl: message.oobUrl },
-          { channel, ...(threadTs ? { threadTs } : {}) },
-          {
-            files: app.client.files,
-            urlHosts: config.files.urlHosts,
-            maxBytes: config.files.maxBytes,
-            logger: app.logger,
-            formatCaption: (caption) => xmppToSlack(caption, [], slackUsers),
-          },
-        );
-        if (sharedFile) {
-          return;
-        }
-        const text = xmppToSlack(body, mentions, slackUsers, {
-          broadcasts: !config.mentions.plainBroadcastChannels.has(channel),
-          groups: await userGroups.handles(),
-        });
-        const iconUrl = avatarUrl(rooms.occupantAt(room, nick), config.avatarLinks);
-        const { ts } = await app.client.chat.postMessage({
-          channel,
-          text,
-          username: nick,
-          ...(threadTs ? { thread_ts: threadTs } : {}),
-          ...(iconUrl ? { icon_url: iconUrl } : {}),
-        });
-        if (ts && stanzaId) {
-          messageIds
-            .record({ room, stanzaId, channel, ts, ...(threadTs ? { threadTs } : {}) })
-            .catch((error) => app.logger.warn('Unable to save message IDs', error));
-        }
-      },
+      (message) => catchUp.roomLive(message, () => relayRoom(message)),
       app.logger,
+      (room, stanzaId) => catchUp.roomUnrelayed(room, stanzaId),
     );
     const bridges = new Bridges(state, createStateWriter(config.stateFile), rooms, {
       mucService: config.xmpp.mucService,
@@ -141,14 +112,8 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         logger: app.logger,
       }),
     );
-    if (config.legacyBridge) {
-      await bridges.adoptLegacy(config.legacyBridge);
-    }
-    await bridges.joinActiveRooms();
-
-    const own = await findOwnIdentity(app.client);
     const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
-    registerListeners(app, {
+    const relayContext: RelayContext = {
       bridges,
       puppets,
       messageIds,
@@ -162,7 +127,47 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         maxBytes: config.files.maxBytes,
         upload: (from, file) => upload.upload(from, file),
       },
+      componentDomain: config.xmpp.domain,
+      roots: new ThreadRoots(),
+    };
+    const relayRoom = relayToSlack({
+      bridges,
+      puppets,
+      rooms,
+      messageIds,
+      rootInSlack: rootInSlack(app.client),
+      postMessage: (post) => app.client.chat.postMessage(post),
+      files: { files: app.client.files, urlHosts: config.files.urlHosts, maxBytes: config.files.maxBytes },
+      broadcastsIn: (channel) => !config.mentions.plainBroadcastChannels.has(channel),
+      userGroupHandles: () => userGroups.handles(),
+      avatarLinks: config.avatarLinks,
+      logger: app.logger,
     });
+    const catchUp = new CatchUp({
+      bridges,
+      positions,
+      messageIds,
+      own,
+      slack: slackHistory(app.client),
+      archive: rooms.queryArchive,
+      relaySlack: relaySlackMessage(relayContext, app.client, app.logger),
+      relayRoom,
+      limits: config.catchUp,
+      logger: app.logger,
+    });
+    rooms.onReconnect((rejoined) => catchUp.reconnected('room', rejoined));
+    receiver.client.on('connected', () => catchUp.reconnected('slack'));
+    if (config.legacyBridge) {
+      await bridges.adoptLegacy(config.legacyBridge);
+    }
+    const joined = bridges.joinActiveRooms();
+    catchUp.reconnected(
+      'room',
+      joined.catch(() => undefined),
+    );
+    await joined;
+
+    registerListeners(app, { ...relayContext, bridges, order: catchUp });
     directMessageListeners.register(app, {
       directMessages,
       people,
