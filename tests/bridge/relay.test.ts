@@ -142,6 +142,23 @@ describe('readRoomMessage', () => {
     assert.equal(readRoomMessage(groupchat(`${ROOM}/alice`, 'hi'), OWN_NICKS)?.stanzaId, undefined);
   });
 
+  it('reads the thread and the reply', () => {
+    const message = groupchat(
+      `${ROOM}/alice`,
+      '> Zach: hi\nhello',
+      xml('thread', {}, '1700000000.000100'),
+      xml('reply', { xmlns: 'urn:xmpp:reply:0', to: `${ROOM}/Zach`, id: 'root-id' }),
+      xml(
+        'fallback',
+        { xmlns: 'urn:xmpp:fallback:0', for: 'urn:xmpp:reply:0' },
+        xml('body', { start: '0', end: '11' }),
+      ),
+    );
+    const read = readRoomMessage(message, OWN_NICKS);
+    assert.equal(read?.thread, '1700000000.000100');
+    assert.deepEqual(read?.reply, { id: 'root-id', fallback: [{ start: 0, end: 11 }] });
+  });
+
   it('skips the echo of its own messages, from the bridge and from Slack senders it speaks for', () => {
     assert.equal(readRoomMessage(groupchat(`${ROOM}/slack`, 'hello'), OWN_NICKS), null);
     assert.equal(readRoomMessage(groupchat(`${ROOM}/Zach`, 'hello'), OWN_NICKS), null);

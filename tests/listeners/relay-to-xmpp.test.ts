@@ -1,9 +1,11 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import type { Element } from '@xmpp/xml';
 import type { Bridges } from '../../bridge/bridges.js';
 import type { XmppMention } from '../../bridge/mentions.js';
 import type { RelayedMessage } from '../../bridge/message-ids.js';
 import { type PuppetRooms, Puppets, type SlackSender } from '../../bridge/puppets.js';
+import { FALLBACKS, REPLIES, ThreadRoots } from '../../bridge/threads.js';
 import { UserGroups } from '../../bridge/user-groups.js';
 import { findOwnIdentity, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
 
@@ -66,6 +68,7 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
     record: async (relayed: RelayedMessage) => {
       recorded.push(relayed);
     },
+    bySlack: () => undefined,
   };
   await relayToXmpp({ bridges, puppets, messageIds, own, mentions: noMentionContext, files: noFiles })({
     message: { channel: CHANNEL, ...message },
@@ -281,7 +284,7 @@ const relayMention = async (text: string, user = 'U1') => {
   const handler = relayToXmpp({
     bridges,
     puppets,
-    messageIds: { record: async () => {} },
+    messageIds: { record: async () => {}, bySlack: () => undefined },
     own: { userId: 'U0SLACKJAW' },
     files: noFiles,
     mentions: {
@@ -321,5 +324,163 @@ describe('relayToXmpp mentions', () => {
     assert.deepEqual(await relayMention('<!date^86400^{date_long}|tomorrow>'), [
       { body: 'Friday, January 2nd, 1970', mentions: [] },
     ]);
+  });
+});
+
+const THREAD_ROOM = 'general@muc.example.org';
+const ROOT_TS = '1700000000.000100';
+
+type ThreadSpoken = { body: string; mentions: XmppMention[]; extra: Element[] };
+
+const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = [], roots = new ThreadRoots()) => {
+  const recorded: RelayedMessage[] = [];
+  const spoken: ThreadSpoken[] = [];
+  const repliesAsked: string[] = [];
+  const bridges = { roomFor: (channel: string) => (channel === 'C1' ? THREAD_ROOM : undefined) } as unknown as Bridges;
+  const puppets = {
+    speak: async (_room: string, _sender: SlackSender, body: string, mentions: XmppMention[], extra: Element[]) => {
+      spoken.push({ body, mentions, extra });
+      return stanzaId;
+    },
+    nickIn: (_room: string, sender: SlackSender) => (sender.userId === 'U2' ? 'Alice' : 'Zach'),
+    jidFor: (sender: SlackSender) => `${sender.username}@user.example.org/slackjaw`,
+  } as unknown as Puppets;
+  const listener = relayToXmpp({
+    bridges,
+    puppets,
+    messageIds: {
+      record: async (message) => {
+        recorded.push(message);
+      },
+      bySlack: (channel, ts) => [...known, ...recorded].find((pair) => pair.channel === channel && pair.ts === ts),
+    },
+    own: { userId: 'U0SLACKJAW' },
+    mentions: noMentionContext,
+    files: noFiles,
+    roots,
+  });
+  const client = {
+    users: {
+      info: async ({ user }: { user: string }) => ({
+        user: user === 'U2' ? { name: 'alice', profile: {} } : { name: 'zach', profile: {} },
+      }),
+    },
+    conversations: {
+      replies: async ({ ts }: { ts: string }) => {
+        repliesAsked.push(ts);
+        return { messages: [{ ts, user: 'U2', text: 'Where shall we *eat* tonight?\nSomewhere near' }] };
+      },
+    },
+  };
+  const send = (message: Record<string, unknown>) =>
+    listener({ message, client, context: {}, logger: silent } as unknown as Parameters<typeof listener>[0]);
+  return { recorded, spoken, repliesAsked, send };
+};
+
+const threadOf = (extra: Element[]) => extra.find((element) => element.is('thread'))?.text();
+
+describe('relayToXmpp threads', () => {
+  it('records the Slack message with the ID the room gave it', async () => {
+    const { recorded, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U1', text: 'hi', ts: '1700000000.000200' });
+    assert.deepEqual(recorded, [{ room: THREAD_ROOM, stanzaId: 'room-1', channel: 'C1', ts: '1700000000.000200' }]);
+  });
+
+  it('records the thread of a reply also sent to the channel', async () => {
+    const { recorded, send } = relayThreaded('room-2');
+    await send({
+      channel: 'C1',
+      user: 'U1',
+      text: 'hi',
+      subtype: 'thread_broadcast',
+      ts: '1700000000.000300',
+      thread_ts: ROOT_TS,
+    });
+    assert.equal(recorded[0]?.threadTs, ROOT_TS);
+  });
+
+  it('records the thread of every thread reply', async () => {
+    const { recorded, send } = relayThreaded('room-2');
+    await send({ channel: 'C1', user: 'U1', text: 'hi', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    assert.equal(recorded[0]?.threadTs, ROOT_TS);
+  });
+
+  it('records nothing when the room gave the message no ID', async () => {
+    const { recorded, send } = relayThreaded(undefined);
+    await send({ channel: 'C1', user: 'U1', text: 'hi', ts: '1700000000.000400' });
+    assert.deepEqual(recorded, []);
+  });
+
+  it('gives a top-level message its own ts as its thread, and no reply', async () => {
+    const { spoken, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U1', text: 'hi', ts: ROOT_TS });
+    assert.equal(spoken[0]?.body, 'hi');
+    assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
+    assert.equal(spoken[0]?.extra.length, 1);
+  });
+
+  it('sends a reply to a root it relayed as a XEP-0461 reply with a quote of the root', async () => {
+    const { spoken, repliesAsked, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U2', text: 'Where shall we *eat* tonight?', ts: ROOT_TS });
+    await send({ channel: 'C1', user: 'U1', text: 'pizza', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    const reply = spoken[1];
+    assert.equal(reply?.body, '> Alice: Where shall we *eat* tonight?\npizza');
+    assert.equal(threadOf(reply?.extra ?? []), ROOT_TS);
+    const replyTo = reply?.extra.find((element) => element.is('reply', REPLIES));
+    assert.deepEqual(replyTo?.attrs, { xmlns: REPLIES, to: `${THREAD_ROOM}/Alice`, id: 'room-1' });
+    const fallback = reply?.extra.find((element) => element.is('fallback', FALLBACKS));
+    assert.equal(fallback?.attrs.for, REPLIES);
+    assert.deepEqual(fallback?.getChild('body')?.attrs, { start: '0', end: '39' });
+    assert.deepEqual(repliesAsked, []);
+  });
+
+  it('moves mentions past the quote', async () => {
+    const { spoken, send } = relayThreaded('room-1', [
+      { room: THREAD_ROOM, stanzaId: 'root', channel: 'C1', ts: ROOT_TS },
+    ]);
+    await send({ channel: 'C1', user: 'U1', text: 'ask <@U2>', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    const quote = '> Alice: Where shall we *eat* tonight?\n';
+    assert.equal(spoken[0]?.body, `${quote}ask @Alice`);
+    assert.deepEqual(spoken[0]?.mentions, [
+      { begin: quote.length + 4, end: quote.length + 10, jid: 'alice@user.example.org' },
+    ]);
+  });
+
+  it('asks Slack for a root it has not seen, once', async () => {
+    const { spoken, repliesAsked, send } = relayThreaded('room-1', [
+      { room: THREAD_ROOM, stanzaId: 'root', channel: 'C1', ts: ROOT_TS },
+    ]);
+    await send({ channel: 'C1', user: 'U1', text: 'one', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    await send({ channel: 'C1', user: 'U1', text: 'two', ts: '1700000000.000400', thread_ts: ROOT_TS });
+    assert.deepEqual(repliesAsked, [ROOT_TS]);
+    assert.equal(spoken[1]?.body, '> Alice: Where shall we *eat* tonight?\ntwo');
+  });
+
+  it('sends a reply to a root the room never gave an ID with only its thread', async () => {
+    const { spoken, repliesAsked, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U1', text: 'pizza', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    assert.equal(spoken[0]?.body, 'pizza');
+    assert.deepEqual(
+      spoken[0]?.extra.map((element) => element.name),
+      ['thread'],
+    );
+    assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
+    assert.deepEqual(repliesAsked, []);
+  });
+
+  it('sends files shared in a thread with the thread', async () => {
+    const { spoken, recorded, send } = relayThreaded('room-5');
+    await send({
+      channel: 'C1',
+      user: 'U1',
+      subtype: 'file_share',
+      text: '',
+      files: [{ id: 'F1', name: 'film.mov', size: 1024 * 1024 }],
+      ts: '1700000000.000500',
+      thread_ts: ROOT_TS,
+    });
+    assert.equal(spoken[0]?.body, 'film.mov (1.0 MB, too large to bridge)');
+    assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
+    assert.equal(recorded[0]?.threadTs, ROOT_TS);
   });
 });

@@ -14,6 +14,7 @@ import { reconcile } from './bridge/reconcile.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
+import { rootInSlack, slackThreadFor } from './bridge/threads.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { relayXmppFile } from './bridge/xmpp-files.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
@@ -41,15 +42,20 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     );
     const rooms = await connectXmppRooms(
       config.xmpp,
-      async ({ room, nick, body, mentions, stanzaId, oobUrl }) => {
+      async (message) => {
+        const { room, nick, stanzaId } = message;
         const channel = bridges.channelFor(room);
         if (!channel) {
           return;
         }
+        const { threadTs, body, mentions } = await slackThreadFor(message, channel, {
+          messageIds,
+          rootInSlack: rootInSlack(app.client),
+        });
         const slackUsers = puppets.slackUsersIn(room);
         const sharedFile = await relayXmppFile(
-          { nick, body, oobUrl },
-          { channel },
+          { nick, body, oobUrl: message.oobUrl },
+          { channel, ...(threadTs ? { threadTs } : {}) },
           {
             files: app.client.files,
             urlHosts: config.files.urlHosts,
@@ -70,11 +76,12 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
           channel,
           text,
           username: nick,
+          ...(threadTs ? { thread_ts: threadTs } : {}),
           ...(iconUrl ? { icon_url: iconUrl } : {}),
         });
         if (ts && stanzaId) {
           messageIds
-            .record({ room, stanzaId, channel, ts })
+            .record({ room, stanzaId, channel, ts, ...(threadTs ? { threadTs } : {}) })
             .catch((error) => app.logger.warn('Unable to save message IDs', error));
         }
       },

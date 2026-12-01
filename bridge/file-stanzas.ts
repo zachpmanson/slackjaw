@@ -61,12 +61,13 @@ export const readSlot = (response: Element): UploadSlot => {
   return { putUrl, putHeaders, getUrl };
 };
 
-export const fileMessage = (from: string, room: string, url: string, id?: string): Element =>
+export const fileMessage = (from: string, room: string, url: string, id?: string, extra: Element[] = []): Element =>
   xml(
     'message',
     { from, to: room, type: 'groupchat', ...(id ? { id } : {}) },
     xml('body', {}, url),
     xml('x', { xmlns: OOB }, xml('url', {}, url)),
+    ...extra,
     ...(id ? [originId(id)] : []),
   );
 

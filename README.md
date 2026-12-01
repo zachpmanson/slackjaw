@@ -6,6 +6,7 @@ Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC
 - Slack to XMPP: each message from another app or incoming webhook goes to its room from `bot-<bot id>@<XMPP_COMPONENT_DOMAIN>`, with the bot's name as nick. See [Other bots](#other-bots).
 - XMPP to Slack: each live message in a bridged room goes to its channel, posted under the sender's nick.
 - Direct messages: an XMPP chat message to a Slack person's address reaches them as a Slack DM from slackjaw, and their reply goes back from their address. See [Direct messages](#direct-messages).
+- Slack thread replies stay in their thread on both sides. See [Threads](#threads).
 - The bridge skips its own messages on both sides, Slack edits and deletes, and the room history that XMPP replays on join.
 
 Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/component`](https://github.com/xmppjs/xmpp.js).
@@ -183,6 +184,25 @@ The bridge remembers which Slack message is which room message, so that later fe
 - Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
 - The pairs are saved in `message-ids.json`, next to the state file. Each room keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
 
+## Threads
+
+Mostly bots read these rooms, so threads use the core XMPP `<thread>` element ([RFC 6121](https://datatracker.ietf.org/doc/html/rfc6121#section-5.2.5)), which any library can read and send. Replies ([XEP-0461](https://xmpp.org/extensions/xep-0461.html)) are added for people using ordinary clients.
+
+Slack to XMPP:
+
+- Every message carries a `<thread>`: the `ts` of its Slack thread's first message for a thread reply, or its own `ts` for a top-level message. A bot can start a Slack thread under any message by sending that `<thread>` back.
+- A thread reply, including one also sent to the channel, is also a XEP-0461 reply to the thread's first message, with a one-line quote of it at the start of the body: `> Alice: Where shall we eat?`. A [XEP-0428](https://xmpp.org/extensions/xep-0428.html) fallback marks the quote, so clients that show replies hide it.
+- If the room never gave the thread's first message an ID (see [Message IDs](#message-ids)), the reply carries only its `<thread>`.
+- Files shared in a thread carry the thread's `<thread>` too, but no reply or quote.
+
+XMPP to Slack:
+
+- A XEP-0461 reply to a bridged message goes to that message's Slack thread, without its quote. Slack threads are one level deep, so a reply to a thread reply goes to the same thread.
+- Otherwise, a `<thread>` that is the `ts` of a message in that channel goes to that message's thread.
+- Files follow the same rules, so a file sent as a reply is uploaded into the thread.
+- Anything else goes to the channel. A reply to a message the bridge doesn't know keeps its quote, so its context isn't lost.
+- The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, reply to it with XEP-0461.
+
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app. The manifest cannot set the app icon: upload [assets/icon.png](./assets/icon.png) by hand under Basic Information, Display Information.
@@ -267,6 +287,7 @@ nix build      # the package, as naboo runs it
 - `bridge/downloads.ts`: size-capped downloads.
 - `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages, their stanzas, and who each Slack person last talked to.
 - `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
+- `bridge/threads.ts`: threads and replies in both directions.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
@@ -276,7 +297,6 @@ nix build      # the package, as naboo runs it
 
 ## Not done yet
 
-- Threads: thread replies stay in Slack unless they are also sent to the channel.
 - Edits, deletes and reactions are not relayed.
 - Messages sent while the bridge is disconnected are not relayed later.
 - Direct messages from XMPP show the app icon, not the sender's avatar.

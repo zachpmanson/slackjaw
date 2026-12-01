@@ -4,6 +4,7 @@ import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
 import type { SlackFile } from './slack-files.js';
 import { readStanzaId } from './stanza-ids.js';
+import { type RoomReply, readReply, readThread } from './threads.js';
 
 export type BotIcons = {
   image_72?: string;
@@ -39,6 +40,8 @@ export type RoomMessage = {
   mentions: XmppMention[];
   stanzaId?: string;
   oobUrl?: string;
+  thread?: string;
+  reply?: RoomReply;
 };
 
 const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast', 'bot_message', 'file_share']);
@@ -105,6 +108,8 @@ export const readRoomMessage = (
   }
   const stanzaId = readStanzaId(stanza, room);
   const oobUrl = readOobUrl(stanza);
+  const thread = readThread(stanza);
+  const reply = readReply(stanza, body);
   return {
     room,
     nick,
@@ -112,5 +117,7 @@ export const readRoomMessage = (
     mentions: readMentions(stanza),
     ...(stanzaId ? { stanzaId } : {}),
     ...(oobUrl ? { oobUrl } : {}),
+    ...(thread ? { thread } : {}),
+    ...(reply ? { reply } : {}),
   };
 };

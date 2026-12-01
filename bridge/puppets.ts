@@ -1,3 +1,4 @@
+import type { Element } from '@xmpp/xml';
 import type { BridgeLogger } from './bridges.js';
 import type { XmppMention } from './mentions.js';
 import type { XmppRooms } from './xmpp-rooms.js';
@@ -83,12 +84,18 @@ export class Puppets {
     return [...this.rooms.occupantsIn(room).keys()].map(bare).filter((jid) => wanted.has(this.userIds.get(jid) ?? ''));
   }
 
-  speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<string | undefined> {
-    return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions));
+  speak(
+    room: string,
+    sender: SlackSender,
+    body: string,
+    mentions: XmppMention[] = [],
+    extra: Element[] = [],
+  ): Promise<string | undefined> {
+    return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions, extra));
   }
 
-  shareFile(room: string, sender: SlackSender, url: string): Promise<string | undefined> {
-    return this.sendAs(room, sender, (jid) => this.rooms.sendFile(room, jid, url));
+  shareFile(room: string, sender: SlackSender, url: string, extra: Element[] = []): Promise<string | undefined> {
+    return this.sendAs(room, sender, (jid) => this.rooms.sendFile(room, jid, url, extra));
   }
 
   private sendAs(
