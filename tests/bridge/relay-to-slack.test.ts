@@ -25,6 +25,26 @@ const NO_FILES: RelayToSlackDeps['files'] = {
   maxBytes: 1024,
 };
 
+const FILE_URL = 'https://chat.example.org/upload/a/report.pdf';
+
+const commentedUploads = () => {
+  const comments: (string | undefined)[] = [];
+  const files: RelayToSlackDeps['files'] = {
+    files: {
+      getUploadURLExternal: async () => ({ upload_url: 'https://files.slack.com/upload/v1/x', file_id: 'F1' }),
+      completeUploadExternal: async ({ initial_comment }) => {
+        comments.push(initial_comment);
+        return {};
+      },
+      info: async () => ({}),
+    },
+    urlHosts: new Set(['chat.example.org']),
+    maxBytes: 1024,
+    fetcher: async (url) => new Response(String(url).startsWith('https://files.slack.com/') ? null : 'pdf'),
+  };
+  return { comments, files };
+};
+
 const setUp = (files: RelayToSlackDeps['files'] = NO_FILES, logger: BridgeLogger = silent) => {
   const posts: SlackPost[] = [];
   const recorded: RelayedMessage[] = [];
@@ -76,6 +96,22 @@ describe('relayToSlack', () => {
     const { posts, relay } = setUp();
     await relay({ room: ROOM, nick: 'ann', body: 'hi', mentions: [], stanzaId: 's1' }, SENT);
     assert.equal(posts[0]?.text, `${LABEL} hi`);
+  });
+
+  it('uploads a live file with no time', async () => {
+    const { comments, files } = commentedUploads();
+    const { posts, relay } = setUp(files);
+    await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [] });
+    assert.deepEqual(comments, ['File from ann']);
+    assert.deepEqual(posts, []);
+  });
+
+  it('starts a caught-up file’s comment with when it was sent', async () => {
+    const { comments, files } = commentedUploads();
+    const { posts, relay } = setUp(files);
+    await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [] }, SENT);
+    assert.deepEqual(comments, [`${LABEL} File from ann`]);
+    assert.deepEqual(posts, []);
   });
 
   it('posts nothing for a room without a bridge', async () => {

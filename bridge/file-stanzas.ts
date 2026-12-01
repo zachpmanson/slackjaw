@@ -5,7 +5,7 @@ import { originId } from './stanza-ids.js';
 export const HTTP_UPLOAD = 'urn:xmpp:http:upload:0';
 const DISCO_INFO = 'http://jabber.org/protocol/disco#info';
 const DISCO_ITEMS = 'http://jabber.org/protocol/disco#items';
-const OOB = 'jabber:x:oob';
+export const OOB = 'jabber:x:oob';
 const PUT_HEADERS = new Set(['authorization', 'cookie', 'expires']);
 
 export type UploadRequest = {

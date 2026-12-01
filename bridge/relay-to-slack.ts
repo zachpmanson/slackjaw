@@ -64,6 +64,7 @@ export const relayToSlack =
         ...deps.files,
         logger,
         formatCaption: (caption) => xmppToSlack(caption, [], slackUsers),
+        ...(sentAt ? { labelComment: (comment: string) => withSentAt(comment, sentAt) } : {}),
       },
     );
     if (sharedFile) {

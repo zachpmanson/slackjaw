@@ -2,16 +2,21 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
-import { DirectMessages, readAddressPrefix, slackHelpReply } from '../../bridge/direct-messages.js';
+import { BOT_REFUSAL_TEXT, DirectMessages, readAddressPrefix, slackHelpReply } from '../../bridge/direct-messages.js';
+import type { UploadedFile } from '../../bridge/http-upload.js';
 import type { SlackSender } from '../../bridge/puppets.js';
 
 const DOMAIN = 'user.slack.example.org';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const ALICE: SlackSender = { userId: 'U1', username: 'alice', displayName: 'Alice' };
+const FILE_URL = 'https://chat.example.org/upload/abc/photo.png';
+const UPLOADED_URL = 'https://chat.example.org/upload/new/notes.txt';
 
 const setup = ({ failPost = false } = {}) => {
   const posts: string[] = [];
   const sent: Element[] = [];
+  const comments: string[] = [];
+  const uploads: { from: string; filename: string }[] = [];
   const partners = new Map<string, string>();
   const directMessages = new DirectMessages({
     domain: DOMAIN,
@@ -40,15 +45,42 @@ const setup = ({ failPost = false } = {}) => {
         sent.push(stanza);
       },
     },
+    fileUploads: {
+      files: {
+        getUploadURLExternal: async () => ({ upload_url: 'https://files.slack.com/upload/v1/x', file_id: 'F9' }),
+        completeUploadExternal: async ({ channel_id, initial_comment }) => {
+          comments.push(`${channel_id} ${initial_comment}`);
+          return {};
+        },
+        info: async () => ({}),
+      },
+      urlHosts: new Set(['chat.example.org']),
+      maxBytes: 1024,
+      fetcher: async (url) => new Response(String(url).startsWith('https://files.slack.com/') ? null : 'png'),
+    },
+    fileSharing: {
+      maxBytes: 1024,
+      download: async () => ({ kind: 'file', data: Buffer.from('notes'), type: 'text/plain' }),
+      upload: async (from: string, file: UploadedFile) => {
+        uploads.push({ from, filename: file.filename });
+        return UPLOADED_URL;
+      },
+    },
     logger: silent,
   });
-  return { directMessages, posts, sent, partners };
+  return { directMessages, posts, sent, partners, comments, uploads };
 };
 
 const chatTo = (to: string, body: string, from = 'zach@chat.example.org/phone') =>
   xml('message', { from, to, type: 'chat', id: 'm1' }, xml('body', {}, body));
 
 const errorCondition = (stanza: Element) => stanza.getChild('error')?.children[0] as Element | undefined;
+
+const fileTo = (to: string, url: string, body = url) => {
+  const stanza = chatTo(to, body);
+  stanza.append(xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url)));
+  return stanza;
+};
 
 describe('direct messages from XMPP', () => {
   it('posts a chat message to a puppet as a DM from the sender’s address', async () => {
@@ -73,6 +105,29 @@ describe('direct messages from XMPP', () => {
     );
     await directMessages.fromXmpp(stanza);
     assert.deepEqual(posts, ['D-U1 zach@chat.example.org: see <@U1>']);
+  });
+
+  it('uploads a file on an allowed host into the DM', async () => {
+    const { directMessages, posts, comments, partners } = setup();
+    await directMessages.fromXmpp(fileTo(`alice@${DOMAIN}`, FILE_URL));
+    assert.deepEqual(comments, ['D-U1 File from zach@chat.example.org']);
+    assert.deepEqual(posts, []);
+    assert.equal(partners.get('U1'), 'zach@chat.example.org');
+  });
+
+  it('posts a link to another host as a message', async () => {
+    const { directMessages, posts, comments } = setup();
+    await directMessages.fromXmpp(fileTo(`alice@${DOMAIN}`, 'https://elsewhere.example.net/a.png', ''));
+    assert.deepEqual(comments, []);
+    assert.deepEqual(posts, ['D-U1 zach@chat.example.org: https://elsewhere.example.net/a.png']);
+  });
+
+  it('tells the sender that Slack bots can’t receive direct messages', async () => {
+    const { directMessages, posts, sent } = setup();
+    await directMessages.fromXmpp(chatTo(`bot-b0123abcd@${DOMAIN}`, 'hi'));
+    assert.deepEqual(posts, []);
+    assert.equal(errorCondition(sent[0])?.name, 'feature-not-implemented');
+    assert.equal(sent[0].getChild('error')?.getChildText('text'), BOT_REFUSAL_TEXT);
   });
 
   it('refuses an unknown puppet with item-not-found', async () => {
@@ -140,6 +195,31 @@ describe('direct messages from Slack', () => {
     assert.deepEqual(
       sent.map((stanza) => stanza.attrs.to),
       ['ops@chat.example.org', 'ops@chat.example.org'],
+    );
+  });
+
+  it('uploads files as the person’s puppet and sends their links', async () => {
+    const { directMessages, sent, uploads } = setup();
+    await directMessages.fromXmpp(chatTo(`alice@${DOMAIN}`, 'hi'));
+    await directMessages.fromSlack(
+      ALICE,
+      undefined,
+      '',
+      [],
+      [
+        { id: 'F1', name: 'notes.txt', size: 5 },
+        { id: 'F2', name: 'film.mov', size: 4096 },
+      ],
+    );
+    assert.deepEqual(uploads, [{ from: `alice@${DOMAIN}/slackjaw`, filename: 'notes.txt' }]);
+    assert.deepEqual(
+      sent.map((stanza) => stanza.toString()),
+      [
+        `<message from="alice@${DOMAIN}/slackjaw" to="zach@chat.example.org" type="chat"><body>${UPLOADED_URL}</body>` +
+          `<x xmlns="jabber:x:oob"><url>${UPLOADED_URL}</url></x></message>`,
+        `<message from="alice@${DOMAIN}/slackjaw" to="zach@chat.example.org" type="chat">` +
+          '<body>film.mov (4.0 KB, too large to bridge)</body></message>',
+      ],
     );
   });
 

@@ -191,7 +191,7 @@ export const forgetChannelName = (channelId: string) => {
   channelNames.delete(channelId);
 };
 
-const withFileInfo = async (client: SlackClient, file: SlackFile): Promise<SlackFile> => {
+export const withFileInfo = async (client: SlackClient, file: SlackFile): Promise<SlackFile> => {
   if (file.file_access !== 'check_file_info') {
     return file;
   }

@@ -29,6 +29,7 @@ export type XmppFileRelay = {
   maxBytes: number;
   logger: BridgeLogger;
   formatCaption?: (caption: string) => string;
+  labelComment?: (comment: string) => string;
   fetcher?: Fetcher;
   shareWaitsMs?: readonly number[];
 };
@@ -151,7 +152,7 @@ export const relayXmppFile = async (
   const caption = message.body.replace(url, '').trim();
   const comment = fileComment(message.nick, caption && (relay.formatCaption?.(caption) ?? escapeForSlack(caption)));
   try {
-    return await uploadToSlack(url, destination, comment, relay);
+    return await uploadToSlack(url, destination, relay.labelComment?.(comment) ?? comment, relay);
   } catch (error) {
     relay.logger.warn(`Unable to bridge the XMPP file ${url} to Slack`, error);
     return undefined;

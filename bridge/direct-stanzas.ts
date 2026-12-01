@@ -1,5 +1,6 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
+import { OOB, readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import { REFERENCES } from './muc-stanzas.js';
 import { readMentions } from './relay.js';
@@ -13,14 +14,20 @@ export type DirectMessage = {
   localpart: string;
   body: string;
   mentions: XmppMention[];
+  oobUrl?: string;
 };
 
-export type DirectMessageRefusal = 'item-not-found' | 'service-unavailable' | 'recipient-unavailable';
+export type DirectMessageRefusal =
+  | 'item-not-found'
+  | 'service-unavailable'
+  | 'recipient-unavailable'
+  | 'feature-not-implemented';
 
 const REFUSAL_TYPES: Record<DirectMessageRefusal, string> = {
   'item-not-found': 'cancel',
   'service-unavailable': 'cancel',
   'recipient-unavailable': 'wait',
+  'feature-not-implemented': 'cancel',
 };
 
 export const readDirectMessage = (stanza: Element, domain: string): DirectMessage | null => {
@@ -34,12 +41,21 @@ export const readDirectMessage = (stanza: Element, domain: string): DirectMessag
   if (!from || at <= 0 || bareTo.slice(at + 1) !== domain) {
     return null;
   }
-  const body = stanza.getChildText('body');
-  if (!body) {
+  const body = stanza.getChildText('body') ?? '';
+  const oobUrl = readOobUrl(stanza);
+  if (!body.trim() && !oobUrl) {
     return null;
   }
   const id = stanza.attrs.id === undefined ? undefined : String(stanza.attrs.id);
-  return { id, from, to, localpart: bareTo.slice(0, at), body, mentions: readMentions(stanza) };
+  return {
+    id,
+    from,
+    to,
+    localpart: bareTo.slice(0, at),
+    body,
+    mentions: readMentions(stanza),
+    ...(oobUrl ? { oobUrl } : {}),
+  };
 };
 
 export const chatMessage = (from: string, to: string, body: string, mentions: XmppMention[] = []): Element =>
@@ -58,9 +74,17 @@ export const chatMessage = (from: string, to: string, body: string, mentions: Xm
     ),
   );
 
-export const refusal = (message: DirectMessage, condition: DirectMessageRefusal): Element =>
+export const chatFileMessage = (from: string, to: string, url: string): Element =>
+  xml('message', { from, to, type: 'chat' }, xml('body', {}, url), xml('x', { xmlns: OOB }, xml('url', {}, url)));
+
+export const refusal = (message: DirectMessage, condition: DirectMessageRefusal, text?: string): Element =>
   xml(
     'message',
     { from: message.to, to: message.from, type: 'error', ...(message.id === undefined ? {} : { id: message.id }) },
-    xml('error', { type: REFUSAL_TYPES[condition] }, xml(condition, { xmlns: STANZA_ERRORS })),
+    xml(
+      'error',
+      { type: REFUSAL_TYPES[condition] },
+      xml(condition, { xmlns: STANZA_ERRORS }),
+      ...(text ? [xml('text', { xmlns: STANZA_ERRORS, 'xml:lang': 'en' }, text)] : []),
+    ),
   );
