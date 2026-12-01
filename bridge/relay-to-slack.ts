@@ -4,6 +4,7 @@ import type { MessageIds } from './message-ids.js';
 import { type AvatarLinks, avatarUrl } from './occupants.js';
 import type { Puppets } from './puppets.js';
 import type { RoomMessage } from './relay.js';
+import { splitSlackText } from './split-message.js';
 import { type SlackThreadLookup, slackThreadFor } from './threads.js';
 import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
 import type { XmppFormat } from './xmpp-format.js';
@@ -29,6 +30,7 @@ export type RelayToSlackDeps = {
   userGroupHandles: () => Promise<ReadonlyMap<string, string>>;
   avatarLinks?: AvatarLinks;
   xmppFormat?: XmppFormat;
+  messageLength?: number;
   logger: BridgeLogger;
 };
 
@@ -92,16 +94,33 @@ export const relayToSlack =
       deps.xmppFormat,
     );
     const iconUrl = avatarUrl(rooms.occupantAt(room, nick), avatarLinks);
-    const { ts } = await postMessage({
-      channel,
-      text: sentAt ? withSentAt(text, sentAt) : text,
-      username: nick,
-      ...(threadTs ? { thread_ts: threadTs } : {}),
-      ...(iconUrl ? { icon_url: iconUrl } : {}),
-    });
-    if (ts && stanzaId) {
-      messageIds
-        .record({ room, stanzaId, channel, ts, ...(threadTs ? { threadTs } : {}) })
-        .catch((error) => logger.warn('Unable to save message IDs', error));
+    const postedTs: string[] = [];
+    try {
+      for (const part of splitSlackText(sentAt ? withSentAt(text, sentAt) : text, deps.messageLength)) {
+        const { ts } = await postMessage({
+          channel,
+          text: part,
+          username: nick,
+          ...(threadTs ? { thread_ts: threadTs } : {}),
+          ...(iconUrl ? { icon_url: iconUrl } : {}),
+        });
+        if (ts) {
+          postedTs.push(ts);
+        }
+      }
+    } finally {
+      const [ts, ...laterPartsTs] = postedTs;
+      if (ts && stanzaId) {
+        messageIds
+          .record({
+            room,
+            stanzaId,
+            channel,
+            ts,
+            ...(threadTs ? { threadTs } : {}),
+            ...(laterPartsTs.length > 0 ? { laterPartsTs } : {}),
+          })
+          .catch((error) => logger.warn('Unable to save message IDs', error));
+      }
     }
   };

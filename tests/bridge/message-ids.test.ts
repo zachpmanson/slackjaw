@@ -93,15 +93,34 @@ describe('MessageIds', () => {
     assert.deepEqual(state.rooms[ROOM], [{ stanzaId: 'new', channel: 'C1', ts: '1.1' }]);
   });
 
+  it('finds a message split across several Slack posts from any of them', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ ...message(1), laterPartsTs: [message(2).ts, message(3).ts] });
+    for (const n of [1, 2, 3]) {
+      assert.equal(ids.bySlack('C1', message(n).ts)?.stanzaId, message(1).stanzaId);
+    }
+    assert.equal(ids.byStanzaId(ROOM, message(1).stanzaId)?.ts, message(1).ts);
+  });
+
+  it('forgets every part of a split message together', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave, 1);
+    await ids.record({ ...message(1), laterPartsTs: [message(2).ts] });
+    await ids.record(message(3));
+    assert.equal(ids.bySlack('C1', message(1).ts), undefined);
+    assert.equal(ids.bySlack('C1', message(2).ts), undefined);
+  });
+
   it('finds recently relayed messages after a restart', async () => {
     const path = await tempFile();
     const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
     await before.record(message(1));
     await before.record({ ...message(2), threadTs: message(1).ts });
+    await before.record({ ...message(3), laterPartsTs: [message(4).ts] });
     const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
     assert.equal(after.bySlack('C1', message(2).ts)?.stanzaId, message(2).stanzaId);
     assert.deepEqual(after.byStanzaId(ROOM, message(1).stanzaId), message(1));
-    assert.deepEqual(after.latestIn(ROOM), { ...message(2), threadTs: message(1).ts });
+    assert.deepEqual(after.latestIn(ROOM), { ...message(3), laterPartsTs: [message(4).ts] });
+    assert.equal(after.bySlack('C1', message(4).ts)?.stanzaId, message(3).stanzaId);
   });
 });
 

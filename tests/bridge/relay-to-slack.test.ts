@@ -45,7 +45,11 @@ const commentedUploads = () => {
   return { comments, files };
 };
 
-const setUp = (files: RelayToSlackDeps['files'] = NO_FILES, logger: BridgeLogger = silent) => {
+const setUp = (
+  files: RelayToSlackDeps['files'] = NO_FILES,
+  logger: BridgeLogger = silent,
+  options: Pick<RelayToSlackDeps, 'messageLength' | 'xmppFormat'> = {},
+) => {
   const posts: SlackPost[] = [];
   const recorded: RelayedMessage[] = [];
   const relay = relayToSlack({
@@ -62,12 +66,13 @@ const setUp = (files: RelayToSlackDeps['files'] = NO_FILES, logger: BridgeLogger
     rootInSlack: async () => undefined,
     postMessage: async (post) => {
       posts.push(post);
-      return { ts: '1796115999.000100' };
+      return { ts: `1796115999.${String(posts.length * 100).padStart(6, '0')}` };
     },
     files,
     broadcastsIn: () => true,
     userGroupHandles: async () => new Map(),
     logger,
+    ...options,
   });
   return { posts, recorded, relay };
 };
@@ -119,6 +124,100 @@ describe('relayToSlack', () => {
     await relay({ room: 'other@muc.example.org', nick: 'ann', body: 'hi', mentions: [] });
     assert.deepEqual(posts, []);
   });
+});
+
+describe('relayToSlack with a long message', () => {
+  const CODE = Array.from({ length: 4 }, (_, index) => `line ${index} `.padEnd(40, '-'));
+
+  it('posts it in parts, in order, as the sender in the same thread, and records every part', async () => {
+    const { posts, recorded, relay } = setUp(NO_FILES, silent, { messageLength: 100 });
+    const lines = ['first'.padEnd(60, '.'), 'second'.padEnd(60, '.'), 'third'.padEnd(60, '.')];
+    await relay({
+      room: ROOM,
+      nick: 'ann',
+      body: lines.join('\n'),
+      mentions: [],
+      stanzaId: 's9',
+    });
+    assert.deepEqual(
+      posts.map((post) => post.text),
+      lines,
+    );
+    assert.ok(posts.every((post) => post.username === 'ann'));
+    assert.deepEqual(recorded, [
+      {
+        room: ROOM,
+        stanzaId: 's9',
+        channel: 'C1',
+        ts: '1796115999.000100',
+        laterPartsTs: ['1796115999.000200', '1796115999.000300'],
+      },
+    ]);
+  });
+
+  it('keeps every part in the thread of a reply', async () => {
+    const posts: SlackPost[] = [];
+    const relay = relayToSlack({
+      bridges: { channelFor: () => 'C1' },
+      puppets: { slackUsersIn: () => ({ byNick: new Map(), byJid: new Map() }) },
+      rooms: { occupantAt: () => undefined },
+      messageIds: { record: async () => {}, bySlack: () => undefined, byStanzaId: () => undefined },
+      rootInSlack: async () => '1796110000.000100',
+      postMessage: async (post) => {
+        posts.push(post);
+        return { ts: `1796115999.00000${posts.length}` };
+      },
+      files: NO_FILES,
+      broadcastsIn: () => true,
+      userGroupHandles: async () => new Map(),
+      messageLength: 100,
+      logger: silent,
+    });
+    await relay({
+      room: ROOM,
+      nick: 'ann',
+      body: `${'a'.repeat(80)}\n${'b'.repeat(80)}`,
+      mentions: [],
+      thread: '1796110000.000200',
+    });
+    assert.equal(posts.length, 2);
+    assert.ok(posts.every((post) => post.thread_ts === '1796110000.000100'));
+  });
+
+  it('marks only the first part of a caught-up message with when it was sent', async () => {
+    const { posts, relay } = setUp(NO_FILES, silent, { messageLength: 200 });
+    await relay({ room: ROOM, nick: 'ann', body: `${'a'.repeat(100)}\n${'b'.repeat(100)}`, mentions: [] }, SENT);
+    assert.deepEqual(
+      posts.map((post) => post.text),
+      [`${LABEL} ${'a'.repeat(100)}`, 'b'.repeat(100)],
+    );
+  });
+
+  for (const [xmppFormat, body, link] of [
+    [
+      'styling',
+      `see https://example.org/${'p'.repeat(60)}\n\`\`\`\n${CODE.join('\n')}\n\`\`\``,
+      `https://example.org/${'p'.repeat(60)}`,
+    ],
+    [
+      'markdown',
+      `see [the docs](https://example.org/${'p'.repeat(60)})\n\`\`\`ts\n${CODE.join('\n')}\n\`\`\``,
+      `<https://example.org/${'p'.repeat(60)}|the docs>`,
+    ],
+  ] as const) {
+    it(`keeps links whole and code blocks closed in each part, from ${xmppFormat}`, async () => {
+      const { posts, relay } = setUp(NO_FILES, silent, { messageLength: 100, xmppFormat });
+      await relay({ room: ROOM, nick: 'ann', body, mentions: [] });
+      const texts = posts.map((post) => post.text);
+      assert.ok(texts.length > 2);
+      assert.ok(texts.every((text) => text.length <= 100 && (text.split('```').length - 1) % 2 === 0));
+      assert.ok(texts[0]?.includes(link));
+      assert.deepEqual(
+        texts.flatMap((text) => text.split('\n')).filter((line) => line.startsWith('line ')),
+        CODE,
+      );
+    });
+  }
 });
 
 describe('relayToSlack with a file', () => {

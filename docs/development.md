@@ -27,6 +27,8 @@
 - `bridge/catch-up.ts` and `bridge/positions.ts`: catching up after downtime, and the last message handled per bridge.
 - `bridge/mam-stanzas.ts` and `bridge/slack-history.ts`: reading the room archive and the Slack history.
 - `bridge/relay-to-slack.ts`: posting room messages to Slack.
+- `bridge/split-message.ts`: splitting long Slack text into several messages.
+- `bridge/utf8-reads.ts`: decoding XMPP input as one UTF-8 stream; `@xmpp/connection` 0.14 decodes each socket read alone and garbles a character split between two reads.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `bridge/markdown.ts` and `bridge/xmpp-format.ts`: reading and writing Markdown on the XMPP side, and the `SLACKJAW_XMPP_FORMAT` setting.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.

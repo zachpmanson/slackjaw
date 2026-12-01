@@ -64,7 +64,7 @@ Slack mrkdwn and XEP-0393 use the same markers, so most formatting passes throug
 | `> quote`, `>>> rest of message` | `> quote` on each line                                     |
 | `:tada:`                         | 🎉. Custom and unknown emoji stay `:name:`                 |
 
-The bridge never changes the characters of a message: mostly bots read these rooms, and a command, glob or ID must arrive exactly as sent. Where the two sides disagree about styling, it can only choose where markers go:
+The bridge never changes the characters of a message: mostly bots read these rooms, and a command, glob or ID must arrive exactly as sent. The one exception is the ` ``` ` it adds where it [splits a long message](#long-messages) inside a code block. Where the two sides disagree about styling, it can only choose where markers go:
 
 - Slack styles a span after punctuation, as in `(*bold*)`. XMPP only starts a span at the start of a line, after a space, or right after another opening marker. Such a span reaches XMPP with its markers as plain text.
 - XMPP lets a word continue right after a closing marker (`*bold*er`). Slack does not. Such a span reaches Slack with its markers as plain text.
@@ -112,6 +112,20 @@ The same rule holds as for Message Styling: the bridge never changes the charact
 - Styles don't span lines. Tables, HTML, setext (`===` underlined) headings, indented code blocks and reference-style links stay as text; `---` and `* * *` breaks stay as written.
 
 XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
+
+## Long messages
+
+Slack cuts a message's text after 40,000 characters without telling the sender, and shows text over 4,000 characters collapsed behind "Show more" ([`chat.postMessage`](https://docs.slack.dev/reference/methods/chat.postMessage)). XMPP has no such limit, so a message from XMPP whose Slack text is longer than `SLACKJAW_MESSAGE_LENGTH` (4,000 by default) is posted as several Slack messages, one after another, under the same nick and in the same thread. Direct messages and caught-up messages are split the same way.
+
+- It splits at the last blank line that fits, if that leaves the part at least half full, else at the last line break. The line break itself is dropped; each Slack message starts on a new line anyway.
+- A line longer than the limit is split at the limit, but never inside a mention, a link, a date, an emoji code or an escaped `&amp;`, `&lt;` or `&gt;`. A single one of those longer than the limit gets a part to itself, even if that part is over the limit.
+- A split inside a code block closes the block with ` ``` ` at the end of one part and opens it again at the start of the next, so both parts show as code. A split right before the block's own closing ` ``` ` keeps that ` ``` ` in the first part, so no part is an empty code block.
+- A caught-up message has its time only on the first part.
+- Messages from XMPP are posted one at a time per channel, so another message never lands between the parts.
+- A long message arrives from XMPP in several network reads. The bridge decodes them as one stream, so a character whose bytes fall on both sides of a read, such as an emoji or accented letter, arrives whole.
+- Styling across a split, such as a bold span cut by a split inside a long line, shows as plain text with its markers.
+
+Slack to XMPP needs no splitting: a Slack message is at most 40,000 characters, and ejabberd's limit on stanza size applies to what clients send, not to what the bridge's component connection sends.
 
 ## Other bots
 
@@ -229,6 +243,7 @@ The bridge remembers which Slack message is which room message, so that later fe
 - Slack to XMPP: the bridge sends each message with an `<origin-id>`, and reads the room's ID from the copy the room sends back to the sender.
 - XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`.
 - A Slack message with files becomes several room messages. The pair uses the first one: the text, or the first file when there is no text.
+- A long room message split into several Slack messages (see [Long messages](#long-messages)) pairs with its first part. The later parts' `ts` are kept with it, so a reaction or thread on any part finds the room message, and a reply or reaction from XMPP goes on the first part.
 - Files sent from XMPP to Slack are not remembered yet, since a Slack file upload doesn't return the message's `ts`.
 - Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
 - The pairs are saved in `message-ids.json`, next to the state file. Each room keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
@@ -247,7 +262,7 @@ Slack to XMPP:
 XMPP to Slack:
 
 - A XEP-0461 reply to a bridged message goes to that message's Slack thread, without its quote. Slack threads are one level deep, so a reply to a thread reply goes to the same thread.
-- Otherwise, a `<thread>` that is the `ts` of a message in that channel goes to that message's thread.
+- Otherwise, a `<thread>` that is the `ts` of a message in that channel goes to that message's thread. A Slack thread on a later part of a [split message](#long-messages) has that part's `ts`, so XMPP messages with it stay in that thread.
 - Files follow the same rules, so a file sent as a reply is uploaded into the thread.
 - Anything else goes to the channel. A reply to a message the bridge doesn't know keeps its quote, so its context isn't lost.
 - The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, reply to it with XEP-0461.

@@ -12,7 +12,7 @@ const ALICE: SlackSender = { userId: 'U1', username: 'alice', displayName: 'Alic
 const FILE_URL = 'https://chat.example.org/upload/abc/photo.png';
 const UPLOADED_URL = 'https://chat.example.org/upload/new/notes.txt';
 
-const setup = ({ failPost = false } = {}) => {
+const setup = ({ failPost = false, messageLength }: { failPost?: boolean; messageLength?: number } = {}) => {
   const posts: string[] = [];
   const sent: Element[] = [];
   const comments: string[] = [];
@@ -66,6 +66,7 @@ const setup = ({ failPost = false } = {}) => {
         return UPLOADED_URL;
       },
     },
+    ...(messageLength ? { messageLength } : {}),
     logger: silent,
   });
   return { directMessages, posts, sent, partners, comments, uploads };
@@ -83,6 +84,16 @@ const fileTo = (to: string, url: string, body = url) => {
 };
 
 describe('direct messages from XMPP', () => {
+  it('posts a long chat message as several DMs, in order', async () => {
+    const { directMessages, posts } = setup({ messageLength: 100 });
+    const lines = [`a${'1'.repeat(59)}`, `b${'2'.repeat(59)}`];
+    await directMessages.fromXmpp(chatTo(`alice@${DOMAIN}`, lines.join('\n')));
+    assert.deepEqual(
+      posts,
+      lines.map((line) => `D-U1 zach@chat.example.org: ${line}`),
+    );
+  });
+
   it('posts a chat message to a puppet as a DM from the sender’s address', async () => {
     const { directMessages, posts, sent, partners } = setup();
     await directMessages.fromXmpp(chatTo(`alice@${DOMAIN}`, 'hi *there* <b>'));

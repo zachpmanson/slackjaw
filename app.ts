@@ -107,6 +107,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         upload: (from, file) => upload.upload(from, file),
       },
       xmppFormat: config.xmppFormat,
+      messageLength: config.messageLength,
       logger: app.logger,
     });
     rooms.answerDirectMessages((stanza) => directMessages.fromXmpp(stanza));
@@ -159,6 +160,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       userGroupHandles: () => userGroups.handles(),
       avatarLinks: config.avatarLinks,
       xmppFormat: config.xmppFormat,
+      messageLength: config.messageLength,
       logger: app.logger,
     });
     const catchUp = new CatchUp({

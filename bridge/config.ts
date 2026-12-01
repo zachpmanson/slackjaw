@@ -5,6 +5,7 @@ import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
+import { DEFAULT_MESSAGE_LENGTH, MIN_MESSAGE_LENGTH, SLACK_TEXT_LIMIT } from './split-message.js';
 import { readXmppFormat, type XmppFormat } from './xmpp-format.js';
 
 export type XmppConfig = {
@@ -45,6 +46,7 @@ export type BridgeConfig = {
   mentions: MentionConfig;
   addressCommands: AddressCommand[];
   xmppFormat: XmppFormat;
+  messageLength: number;
 };
 
 export type MentionConfig = {
@@ -147,6 +149,20 @@ const readMaxFileBytes = (env: Env): number => {
   return Math.floor(megabytes * 1024 * 1024);
 };
 
+const readMessageLength = (env: Env): number => {
+  const value = env.SLACKJAW_MESSAGE_LENGTH?.trim();
+  if (!value) {
+    return DEFAULT_MESSAGE_LENGTH;
+  }
+  const length = Number(value);
+  if (!Number.isInteger(length) || length < MIN_MESSAGE_LENGTH || length > SLACK_TEXT_LIMIT) {
+    throw new Error(
+      `SLACKJAW_MESSAGE_LENGTH must be a whole number from ${MIN_MESSAGE_LENGTH} to ${SLACK_TEXT_LIMIT}, not ${value}`,
+    );
+  }
+  return length;
+};
+
 const readFileConfig = (env: Env, componentDomain: string): FileConfig => {
   const service = env.XMPP_UPLOAD_SERVICE?.trim().toLowerCase();
   return {
@@ -190,5 +206,6 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     mentions: readMentionConfig(env),
     addressCommands: readAddressCommands(env.SLACKJAW_ADDRESS_COMMANDS, directMessages.allowedDomains),
     xmppFormat: readXmppFormat(env.SLACKJAW_XMPP_FORMAT),
+    messageLength: readMessageLength(env),
   };
 };

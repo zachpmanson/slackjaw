@@ -6,6 +6,7 @@ export type RelayedMessage = {
   channel: string;
   ts: string;
   threadTs?: string;
+  laterPartsTs?: string[];
 };
 
 type StoredMessage = Omit<RelayedMessage, 'room'>;
@@ -28,7 +29,9 @@ const isStoredMessage = (value: unknown): value is StoredMessage => {
     typeof message.stanzaId === 'string' &&
     typeof message.channel === 'string' &&
     typeof message.ts === 'string' &&
-    (message.threadTs === undefined || typeof message.threadTs === 'string')
+    (message.threadTs === undefined || typeof message.threadTs === 'string') &&
+    (message.laterPartsTs === undefined ||
+      (Array.isArray(message.laterPartsTs) && message.laterPartsTs.every((ts) => typeof ts === 'string')))
   );
 };
 
@@ -78,6 +81,7 @@ export const createMessageIdWriter = (path: string) => {
 
 const slackKey = (channel: string, ts: string) => `${channel} ${ts}`;
 const roomKey = (room: string, stanzaId: string) => `${room} ${stanzaId}`;
+const everyTs = (message: RelayedMessage) => [message.ts, ...(message.laterPartsTs ?? [])];
 
 export class MessageIds {
   private readonly bySlackKey = new Map<string, RelayedMessage>();
@@ -97,7 +101,11 @@ export class MessageIds {
 
   record(message: RelayedMessage): Promise<void> {
     const { room, ...stored } = message;
-    for (const old of [this.bySlack(message.channel, message.ts), this.byStanzaId(room, message.stanzaId)]) {
+    const replaced = [
+      ...everyTs(message).map((ts) => this.bySlack(message.channel, ts)),
+      this.byStanzaId(room, message.stanzaId),
+    ];
+    for (const old of replaced) {
       if (old) {
         this.forget(old);
       }
@@ -126,7 +134,9 @@ export class MessageIds {
   }
 
   private index(message: RelayedMessage) {
-    this.bySlackKey.set(slackKey(message.channel, message.ts), message);
+    for (const ts of everyTs(message)) {
+      this.bySlackKey.set(slackKey(message.channel, ts), message);
+    }
     this.byRoomKey.set(roomKey(message.room, message.stanzaId), message);
   }
 
@@ -143,10 +153,12 @@ export class MessageIds {
   }
 
   private unindex(message: RelayedMessage) {
-    const bySlack = slackKey(message.channel, message.ts);
-    const slackEntry = this.bySlackKey.get(bySlack);
-    if (slackEntry?.room === message.room && slackEntry.stanzaId === message.stanzaId) {
-      this.bySlackKey.delete(bySlack);
+    for (const ts of everyTs(message)) {
+      const bySlack = slackKey(message.channel, ts);
+      const slackEntry = this.bySlackKey.get(bySlack);
+      if (slackEntry?.room === message.room && slackEntry.stanzaId === message.stanzaId) {
+        this.bySlackKey.delete(bySlack);
+      }
     }
     const byRoom = roomKey(message.room, message.stanzaId);
     const roomEntry = this.byRoomKey.get(byRoom);

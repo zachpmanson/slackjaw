@@ -138,7 +138,7 @@ export const slackThreadFor = async (
   }
   const known = messageIds.bySlack(channel, message.thread);
   if (known) {
-    return { threadTs: known.threadTs ?? known.ts, ...unchanged };
+    return { threadTs: known.threadTs ?? message.thread, ...unchanged };
   }
   const threadTs = await rootInSlack(channel, message.thread).catch(() => undefined);
   return threadTs ? { threadTs, ...unchanged } : unchanged;
