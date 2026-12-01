@@ -4,7 +4,6 @@ import { slackEmoji } from '../../bridge/emoji.js';
 import { CODE, EMPHASIS, parseSlackSpans, parseXmppSpans, STRIKE, STRONG } from '../../bridge/formatting.js';
 import { slackToXmpp, xmppToSlack } from '../../bridge/mentions.js';
 
-const WJ = '⁠';
 const ZACH = { nick: 'Zach', jid: 'zach@user.slack.example.org' };
 const ALICE = { nick: 'Al_ice', jid: 'alice@user.slack.example.org' };
 const NAMES = {
@@ -84,10 +83,10 @@ describe('Slack to XMPP formatting', () => {
     assert.equal(body('_a *b* c_'), '_a *b* c_');
   });
 
-  it('stops text Slack shows plainly from becoming styled in XMPP', () => {
-    assert.equal(body('_snake_case_ x'), `${WJ}_snake_case_ x`);
-    assert.equal(body('use *args and **kwargs'), `use ${WJ}*args and **kwargs`);
-    assert.equal(body('*2*3 = 6*'), `${WJ}*2*3 = 6*`);
+  it('never changes the characters of text, even where XMPP would style it and Slack does not', () => {
+    assert.equal(body('_snake_case_ x'), '_snake_case_ x');
+    assert.equal(body('use *args and **kwargs'), 'use *args and **kwargs');
+    assert.equal(body('*2*3 = 6*'), '*2*3 = 6*');
   });
 
   it('leaves unbalanced and space-padded markers alone', () => {
@@ -103,12 +102,12 @@ describe('Slack to XMPP formatting', () => {
     assert.equal(body('```\nline 1\nline 2\n```\nafter'), '```\nline 1\nline 2\n```\nafter');
   });
 
-  it('keeps a line that starts with an unclosed fence from opening an XMPP code block', () => {
-    assert.equal(body('```not code'), `${WJ}\`\`\`not code`);
+  it('passes a line that starts with an unclosed fence through as written', () => {
+    assert.equal(body('```not code'), '```not code');
   });
 
   it('writes quotes as XMPP quotes, without nesting what Slack does not nest', () => {
-    assert.equal(body('&gt; quoted *b*\n&gt; &gt; not nested\nplain'), `> quoted *b*\n> ${WJ}> not nested\nplain`);
+    assert.equal(body('&gt; quoted *b*\n&gt; &gt; not nested\nplain'), '> quoted *b*\n> > not nested\nplain');
     assert.equal(body('&gt;&gt;&gt; all of\nthe rest'), '> all of\n> the rest');
     assert.equal(body('&gt; ```code```'), '> ```\n> code\n> ```');
   });
@@ -125,14 +124,14 @@ describe('Slack to XMPP formatting', () => {
     });
   });
 
-  it('keeps mention references on the right characters after emoji and inserted joiners', () => {
+  it('keeps mention references on the right characters after emoji', () => {
     assert.deepEqual(slackToXmpp(':tada: 🎉 *b* <@U1>', NAMES), {
       body: '🎉 🎉 *b* @Zach',
       mentions: [{ begin: 8, end: 13, jid: ZACH.jid }],
     });
     assert.deepEqual(slackToXmpp('*args <@U1> x*y', NAMES), {
-      body: `${WJ}*args @Zach x*y`,
-      mentions: [{ begin: 7, end: 12, jid: ZACH.jid }],
+      body: '*args @Zach x*y',
+      mentions: [{ begin: 6, end: 11, jid: ZACH.jid }],
     });
     assert.deepEqual(slackToXmpp('&gt; *hi <@U1>* <@U2>', NAMES), {
       body: '> *hi @Zach* @Al_ice',
@@ -143,8 +142,8 @@ describe('Slack to XMPP formatting', () => {
     });
   });
 
-  it('keeps link labels unstyled, as Slack shows them', () => {
-    assert.equal(body('<@U2> _x_ <https://a.b/_c_|the *doc*>'), `@Al_ice _x_ the ${WJ}*doc* (https://a.b/_c_)`);
+  it('writes link labels as their text', () => {
+    assert.equal(body('<@U2> _x_ <https://a.b/_c_|the *doc*>'), '@Al_ice _x_ the *doc* (https://a.b/_c_)');
   });
 });
 
@@ -156,9 +155,9 @@ describe('XMPP to Slack formatting', () => {
     );
   });
 
-  it('leaves text XMPP shows plainly unstyled in Slack', () => {
+  it('never changes the characters of text, even where Slack would style it and XMPP does not', () => {
     assert.equal(toSlack('a*b*c _foo_bar https://x.com/*a*'), 'a*b*c _foo_bar https://x.com/*a*');
-    assert.equal(toSlack('(*b*)'), '(∗b*)');
+    assert.equal(toSlack('(*b*)'), '(*b*)');
   });
 
   it('shows the markers of a span Slack cannot end before a letter', () => {
@@ -174,8 +173,8 @@ describe('XMPP to Slack formatting', () => {
     assert.equal(toSlack('```\nunterminated'), '```\nunterminated\n```');
   });
 
-  it('keeps triple backticks in plain text from opening a Slack code block', () => {
-    assert.equal(toSlack('a ``` b').includes('```'), false);
+  it('passes triple backticks in plain text through as written', () => {
+    assert.equal(toSlack('a ``` b'), 'a ``` b');
   });
 
   it('writes quotes as Slack quotes, showing deeper levels as text', () => {

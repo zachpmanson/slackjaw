@@ -55,13 +55,13 @@ Slack mrkdwn and XMPP [Message Styling (XEP-0393)](https://xmpp.org/extensions/x
 | `> quote`, `>>> rest of message` | `> quote` on each line                                     |
 | `:tada:`                         | 🎉. Custom and unknown emoji stay `:name:`                 |
 
-Where the two sides disagree about whether text is styled, the bridge makes the receiving side show what the sender saw:
+The bridge never changes the characters of a message: mostly bots read these rooms, and a command, glob or ID must arrive exactly as sent. Where the two sides disagree about styling, it can only choose where markers go:
 
 - Slack styles a span after punctuation, as in `(*bold*)`. XMPP only starts a span at the start of a line, after a space, or right after another opening marker. Such a span reaches XMPP with its markers as plain text.
 - XMPP lets a word continue right after a closing marker (`*bold*er`). Slack does not. Such a span reaches Slack with its markers as plain text.
-- Text one side shows plainly but the other would style is altered as little as possible, because neither side has an escape character. Going to XMPP, the bridge puts an invisible word joiner (U+2060) before the marker that would open a span (`_snake_case_` stays plain). Going to Slack, that marker becomes a look-alike character (`∗ ˍ ∼ ˋ`), and triple backticks get word joiners so they don't open a code block.
+- Text one side shows plainly can show styled on the other. `use *args and **kwargs` is plain in Slack but partly bold in XMPP, and a literal `> ` at the start of a Slack quote line shows as a nested XMPP quote. Neither side has an escape character, so the text goes through as written.
 - Neither side styles across lines or inside code.
-- Slack quotes don't nest. Deeper XMPP quote levels show as `>` inside a Slack quote, and a Slack quote line that starts with `>` doesn't become a nested XMPP quote.
+- Slack quotes don't nest. Deeper XMPP quote levels show as `>` inside a Slack quote.
 - Text after the opening ` ``` ` of an XMPP code block (a language hint) is dropped. A code block without a closing ` ``` ` ends with the message, as in XMPP.
 
 XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.

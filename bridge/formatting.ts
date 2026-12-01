@@ -16,14 +16,7 @@ const FLAG_OF_MARKER = new Map(MARKERS.map(([flag, marker]) => [marker, flag]));
 const MARKER_OF_FLAG = new Map(MARKERS);
 const TRIMMED_FLAGS = [STRONG, EMPHASIS, STRIKE];
 
-const WORD_JOINER = '⁠';
 const FENCE = '```';
-const SLACK_LOOKALIKES = new Map([
-  ['*', '∗'],
-  ['_', 'ˍ'],
-  ['~', '∼'],
-  ['`', 'ˋ'],
-]);
 
 export type Cell = {
   text: string;
@@ -46,8 +39,6 @@ type Token = { text: string; cell: number; flag?: number; partner?: number };
 
 type Dialect = {
   parse: (chars: readonly string[]) => Parsed;
-  prepare: (cells: Cell[]) => Cell[];
-  neutralizeOpener: (cells: Cell[], index: number) => Cell[];
 };
 
 const isWhitespace = (character: string | undefined): boolean =>
@@ -310,7 +301,7 @@ const demote = (cells: Cell[], index: number, flag: number): Cell[] => {
   ];
 };
 
-type Fix = { neutralize: number } | { demote: number; flag: number };
+type Fix = { literal: true } | { demote: number; flag: number };
 
 const findMismatch = (cells: readonly Cell[], tokens: readonly Token[], parsed: Parsed): Fix | undefined => {
   for (const [index, token] of tokens.entries()) {
@@ -323,7 +314,7 @@ const findMismatch = (cells: readonly Cell[], tokens: readonly Token[], parsed: 
     }
     if (directive) {
       const opener = tokens[directive.opener ? index : directive.partner];
-      return opener.flag === undefined ? { neutralize: opener.cell } : { demote: opener.cell, flag: opener.flag };
+      return opener.flag === undefined ? { literal: true } : { demote: opener.cell, flag: opener.flag };
     }
     const style = cells[token.cell].style;
     if (parsed.styles[index] !== style && style !== 0) {
@@ -340,51 +331,21 @@ type Rendered = { text: string; cell?: Cell };
 const renderLine = (cells: readonly Cell[], dialect: Dialect): Rendered[] => {
   let current = trimStyles([...cells]);
   for (let attempt = 0; attempt < MAX_FIXES; attempt++) {
-    current = dialect.prepare(current);
     const tokens = renderTokens(current);
     const fix = findMismatch(current, tokens, dialect.parse(tokens.map((token) => token.text)));
-    if (!fix) {
+    if (!fix || 'literal' in fix) {
       return tokens.map((token) =>
         token.flag === undefined ? { text: token.text, cell: current[token.cell] } : { text: token.text },
       );
     }
-    current =
-      'neutralize' in fix ? dialect.neutralizeOpener(current, fix.neutralize) : demote(current, fix.demote, fix.flag);
+    current = demote(current, fix.demote, fix.flag);
   }
   return current.map((cell) => ({ text: cell.text, cell }));
 };
 
-const startsWithFence = (cells: readonly Cell[]): boolean =>
-  cells.length >= 3 && cells.slice(0, 3).every((cell) => cell.text === '`');
+const xmppDialect: Dialect = { parse: parseXmppSpans };
 
-const xmppDialect: Dialect = {
-  parse: parseXmppSpans,
-  prepare: (cells) =>
-    cells.length > 0 && cells[0].style === 0 && (cells[0].text === '>' || startsWithFence(cells))
-      ? [{ text: WORD_JOINER, style: 0 }, ...cells]
-      : cells,
-  neutralizeOpener: (cells, index) => {
-    const marker = cells[index];
-    const joiner: Cell = { text: WORD_JOINER, style: marker.style };
-    if (marker.mention) {
-      joiner.mention = marker.mention;
-      joiner.mentionStart = marker.mentionStart;
-    }
-    return [...cells.slice(0, index), joiner, { ...marker, mentionStart: false }, ...cells.slice(index + 1)];
-  },
-};
-
-const slackDialect: Dialect = {
-  parse: parseSlackSpans,
-  prepare: (cells) =>
-    cells.flatMap((cell, index) =>
-      cell.text === '`' && cells[index + 1]?.text === '`' && !(cell.style & CODE)
-        ? [cell, { text: WORD_JOINER, style: cell.style }]
-        : [cell],
-    ),
-  neutralizeOpener: (cells, index) =>
-    cells.map((cell, at) => (at === index ? { ...cell, text: SLACK_LOOKALIKES.get(cell.text) ?? cell.text } : cell)),
-};
+const slackDialect: Dialect = { parse: parseSlackSpans };
 
 const SLACK_MARKUP = /<[^<>]+>/g;
 
@@ -678,13 +639,11 @@ const slackQuoted = (depth: number, content: string): string => {
   return content ? `${prefix} ${content}` : prefix;
 };
 
-const breakFences = (line: string): string => line.replace(/`(?=`)/g, `\`${WORD_JOINER}`);
-
 export const xmppToSlackMrkdwn = (body: string, mentions: readonly TextMention[]): string =>
   parseXmppBlocks(splitSourceLines(Array.from(body)), 0)
     .map((block) => {
       if (block.pre) {
-        return [FENCE, ...block.lines.map((line) => escapeForSlack(breakFences(line))), FENCE]
+        return [FENCE, ...block.lines.map((line) => escapeForSlack(line)), FENCE]
           .map((line) => slackQuoted(block.quote, line))
           .join('\n');
       }
