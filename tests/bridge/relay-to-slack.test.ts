@@ -103,12 +103,16 @@ describe('relayToSlack with a file', () => {
     };
   };
 
-  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const settled = async (done: () => boolean) => {
+    for (let tries = 0; tries < 200 && !done(); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
 
   it('records the uploaded file once Slack says where it posted it', async () => {
     const { posts, recorded, relay } = setUp(uploads([{}, { C1: [{ ts: '1796116000.000200' }] }]));
     await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's2' });
-    await settle();
+    await settled(() => recorded.length > 0);
     assert.deepEqual(posts, []);
     assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's2', channel: 'C1', ts: '1796116000.000200' }]);
   });
@@ -122,7 +126,7 @@ describe('relayToSlack with a file', () => {
       },
     });
     await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's3' });
-    await settle();
+    await settled(() => warnings.length > 0);
     assert.deepEqual(recorded, []);
     assert.deepEqual(warnings, ['Slack never reported where it posted the file from s3']);
   });
