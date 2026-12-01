@@ -1,6 +1,7 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 import type { XmppMention } from './mentions.js';
+import { originId } from './stanza-ids.js';
 import { avatarUpdate } from './vcard-stanzas.js';
 
 const MUC = 'http://jabber.org/protocol/muc';
@@ -31,10 +32,16 @@ export const joinPresence = (from: string, room: string, nick: string, photoHash
 export const leavePresence = (from: string, room: string, nick: string): Element =>
   xml('presence', { from, to: `${room}/${nick}`, type: 'unavailable' });
 
-export const groupchatMessage = (from: string, room: string, body: string, mentions: XmppMention[] = []): Element =>
+export const groupchatMessage = (
+  from: string,
+  room: string,
+  body: string,
+  mentions: XmppMention[] = [],
+  id?: string,
+): Element =>
   xml(
     'message',
-    { from, to: room, type: 'groupchat' },
+    { from, to: room, type: 'groupchat', ...(id ? { id } : {}) },
     xml('body', {}, body),
     ...mentions.map(({ begin, end, jid }) =>
       xml('reference', {
@@ -45,6 +52,7 @@ export const groupchatMessage = (from: string, room: string, body: string, menti
         uri: `xmpp:${jid}`,
       }),
     ),
+    ...(id ? [originId(id)] : []),
   );
 
 export const configFormRequest = (from: string, room: string): Element =>

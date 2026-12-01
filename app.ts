@@ -4,6 +4,7 @@ import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
 import { xmppToSlack } from './bridge/mentions.js';
+import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { avatarUrl } from './bridge/occupants.js';
 import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
@@ -25,16 +26,30 @@ const app = new App({
 (async () => {
   try {
     const state = await loadState(config.stateFile);
+    const messageIds = new MessageIds(
+      await loadMessageIds(config.messageIdsFile),
+      createMessageIdWriter(config.messageIdsFile),
+    );
     const rooms = await connectXmppRooms(
       config.xmpp,
-      async ({ room, nick, body, mentions }) => {
+      async ({ room, nick, body, mentions, stanzaId }) => {
         const channel = bridges.channelFor(room);
         if (!channel) {
           return;
         }
         const text = xmppToSlack(body, mentions, puppets.slackUsersIn(room));
         const iconUrl = avatarUrl(rooms.occupantAt(room, nick), config.avatarLinks);
-        await app.client.chat.postMessage({ channel, text, username: nick, ...(iconUrl ? { icon_url: iconUrl } : {}) });
+        const { ts } = await app.client.chat.postMessage({
+          channel,
+          text,
+          username: nick,
+          ...(iconUrl ? { icon_url: iconUrl } : {}),
+        });
+        if (ts && stanzaId) {
+          messageIds
+            .record({ room, stanzaId, channel, ts })
+            .catch((error) => app.logger.warn('Unable to save message IDs', error));
+        }
       },
       app.logger,
     );
@@ -66,7 +81,7 @@ const app = new App({
     if (!botUserId) {
       throw new Error('Slack auth.test returned no bot user');
     }
-    registerListeners(app, bridges, puppets, botUserId);
+    registerListeners(app, bridges, puppets, messageIds, botUserId);
     await app.start();
     try {
       await reconcile(bridges, slackDirectory(app.client), app.logger);

@@ -1,0 +1,139 @@
+import assert from 'node:assert';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, it } from 'node:test';
+import {
+  createMessageIdWriter,
+  emptyMessageIdState,
+  loadMessageIds,
+  type MessageIdState,
+  MessageIds,
+} from '../../bridge/message-ids.js';
+
+const ROOM = 'general@muc.example.org';
+const OTHER_ROOM = 'random@muc.example.org';
+const tempFile = async () => join(await mkdtemp(join(tmpdir(), 'slackjaw-')), 'message-ids.json');
+const noSave = async () => {};
+
+const message = (n: number, room = ROOM, channel = 'C1') => ({
+  room,
+  channel,
+  ts: `1700000000.${String(n).padStart(6, '0')}`,
+  stanzaId: `${room}-${n}`,
+});
+
+describe('MessageIds', () => {
+  it('finds a relayed message from either side', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ room: ROOM, stanzaId: 'abc', channel: 'C1', ts: '1700000000.000100' });
+    assert.equal(ids.bySlack('C1', '1700000000.000100')?.stanzaId, 'abc');
+    assert.deepEqual(ids.byStanzaId(ROOM, 'abc'), {
+      room: ROOM,
+      stanzaId: 'abc',
+      channel: 'C1',
+      ts: '1700000000.000100',
+    });
+  });
+
+  it('finds nothing for messages it never relayed', () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    assert.equal(ids.bySlack('C1', '1700000000.000100'), undefined);
+    assert.equal(ids.byStanzaId(ROOM, 'abc'), undefined);
+    assert.equal(ids.latestIn(ROOM), undefined);
+  });
+
+  it('keeps the thread a Slack message belongs to', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ ...message(2), threadTs: message(1).ts });
+    assert.equal(ids.byStanzaId(ROOM, message(2).stanzaId)?.threadTs, message(1).ts);
+  });
+
+  it('keeps stanza IDs apart by room', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ room: ROOM, stanzaId: 'same', channel: 'C1', ts: '1.1' });
+    await ids.record({ room: OTHER_ROOM, stanzaId: 'same', channel: 'C2', ts: '2.2' });
+    assert.equal(ids.byStanzaId(ROOM, 'same')?.channel, 'C1');
+    assert.equal(ids.byStanzaId(OTHER_ROOM, 'same')?.channel, 'C2');
+  });
+
+  it('gives the latest message relayed in each room', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record(message(1));
+    await ids.record(message(2));
+    await ids.record(message(3, OTHER_ROOM, 'C2'));
+    assert.deepEqual(ids.latestIn(ROOM), message(2));
+    assert.deepEqual(ids.latestIn(OTHER_ROOM), message(3, OTHER_ROOM, 'C2'));
+  });
+
+  it('forgets the oldest messages of a room past its cap, and only that room', async () => {
+    const state = emptyMessageIdState();
+    const ids = new MessageIds(state, noSave, 3);
+    await ids.record(message(0, OTHER_ROOM, 'C2'));
+    for (let n = 1; n <= 5; n++) {
+      await ids.record(message(n));
+    }
+    assert.deepEqual(
+      state.rooms[ROOM].map(({ stanzaId }) => stanzaId),
+      [3, 4, 5].map((n) => message(n).stanzaId),
+    );
+    assert.equal(ids.bySlack('C1', message(2).ts), undefined);
+    assert.equal(ids.byStanzaId(ROOM, message(2).stanzaId), undefined);
+    assert.equal(ids.bySlack('C1', message(3).ts)?.stanzaId, message(3).stanzaId);
+    assert.equal(ids.byStanzaId(OTHER_ROOM, message(0, OTHER_ROOM).stanzaId)?.channel, 'C2');
+  });
+
+  it('replaces the earlier pair when the same message is recorded again', async () => {
+    const state = emptyMessageIdState();
+    const ids = new MessageIds(state, noSave);
+    await ids.record({ room: ROOM, stanzaId: 'old', channel: 'C1', ts: '1.1' });
+    await ids.record({ room: ROOM, stanzaId: 'new', channel: 'C1', ts: '1.1' });
+    assert.equal(ids.bySlack('C1', '1.1')?.stanzaId, 'new');
+    assert.equal(ids.byStanzaId(ROOM, 'old'), undefined);
+    assert.deepEqual(state.rooms[ROOM], [{ stanzaId: 'new', channel: 'C1', ts: '1.1' }]);
+  });
+
+  it('finds recently relayed messages after a restart', async () => {
+    const path = await tempFile();
+    const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    await before.record(message(1));
+    await before.record({ ...message(2), threadTs: message(1).ts });
+    const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    assert.equal(after.bySlack('C1', message(2).ts)?.stanzaId, message(2).stanzaId);
+    assert.deepEqual(after.byStanzaId(ROOM, message(1).stanzaId), message(1));
+    assert.deepEqual(after.latestIn(ROOM), { ...message(2), threadTs: message(1).ts });
+  });
+});
+
+describe('message ID file', () => {
+  it('starts empty when there is no file', async () => {
+    assert.deepEqual(await loadMessageIds(await tempFile()), emptyMessageIdState());
+  });
+
+  it('saves the latest state when writes overlap', async () => {
+    const path = await tempFile();
+    const save = createMessageIdWriter(path);
+    const state: MessageIdState = emptyMessageIdState();
+    const saves: Promise<void>[] = [];
+    for (let n = 1; n <= 3; n++) {
+      state.rooms[ROOM] = [...(state.rooms[ROOM] ?? []), { stanzaId: `s${n}`, channel: 'C1', ts: `${n}.0` }];
+      saves.push(save(state));
+    }
+    await Promise.all(saves);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), state);
+  });
+
+  it('refuses a corrupt file instead of starting over', async () => {
+    const path = await tempFile();
+    await writeFile(path, '{"version":1,"rooms":');
+    await assert.rejects(loadMessageIds(path), /fix or delete it/);
+  });
+
+  it('refuses a room with an invalid entry', async () => {
+    const path = await tempFile();
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [{ stanzaId: 'abc', channel: 'C1' }] } }));
+    await assert.rejects(loadMessageIds(path), (error: Error) =>
+      String((error.cause as Error).message).includes(`invalid entry for ${ROOM}`),
+    );
+  });
+});

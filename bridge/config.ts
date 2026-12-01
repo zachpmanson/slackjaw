@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import type { AvatarLinks } from './occupants.js';
 
 export type XmppConfig = {
@@ -19,6 +19,7 @@ export type LegacyBridge = {
 export type BridgeConfig = {
   xmpp: XmppConfig;
   stateFile: string;
+  messageIdsFile: string;
   avatarLinks?: AvatarLinks;
   legacyBridge?: LegacyBridge;
 };
@@ -88,6 +89,7 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => ({
     roomOwners: readList(env.XMPP_ROOM_OWNERS),
   },
   stateFile: readStateFile(env),
+  messageIdsFile: join(dirname(readStateFile(env)), 'message-ids.json'),
   avatarLinks: readAvatarLinks(env),
   legacyBridge: readLegacyBridge(env),
 });

@@ -42,6 +42,7 @@ class FakeRooms implements PuppetRooms {
 
   async send(room: string, from: string, body: string, mentions: XmppMention[] = []) {
     this.calls.push(`send ${from}: ${body}${mentions.map((mention) => ` [${mention.jid}]`).join('')}`);
+    return `stanza-${this.calls.length}`;
   }
 }
 
@@ -63,6 +64,11 @@ describe('puppet names', () => {
 
 describe('Puppets', () => {
   const zach = { userId: 'U1', username: 'zach', displayName: 'Zach' };
+
+  it('gives the ID the room gave the message', async () => {
+    const puppets = new Puppets(new FakeRooms(), DOMAIN, silent);
+    assert.equal(await puppets.speak(ROOM, zach, 'hi'), 'stanza-3');
+  });
 
   it('makes a sender a member and joins them the first time they speak', async () => {
     const rooms = new FakeRooms();

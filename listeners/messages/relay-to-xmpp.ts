@@ -2,6 +2,7 @@ import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
 import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { Bridges } from '../../bridge/bridges.js';
 import { type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
+import type { MessageIds } from '../../bridge/message-ids.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
 import { type SlackMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
 
@@ -55,7 +56,7 @@ export const forgetChannelName = (channelId: string) => {
 };
 
 export const relayToXmpp =
-  (bridges: Bridges, puppets: Puppets) =>
+  (bridges: Bridges, puppets: Puppets, messageIds: Pick<MessageIds, 'record'>) =>
   async ({ message, client, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
     const slackMessage = message as SlackMessage;
     const room = bridges.roomFor(slackMessage.channel);
@@ -81,7 +82,19 @@ export const relayToXmpp =
         }
       }
       const { body, mentions } = slackToXmpp(text, { users, channels });
-      await puppets.speak(room, sender, body, mentions);
+      const stanzaId = await puppets.speak(room, sender, body, mentions);
+      if (stanzaId && slackMessage.ts) {
+        const threadTs = slackMessage.thread_ts !== slackMessage.ts ? slackMessage.thread_ts : undefined;
+        messageIds
+          .record({
+            room,
+            stanzaId,
+            channel: slackMessage.channel,
+            ts: slackMessage.ts,
+            ...(threadTs ? { threadTs } : {}),
+          })
+          .catch((error) => logger.warn('Unable to save message IDs', error));
+      }
     } catch (error) {
       logger.error(error);
     }

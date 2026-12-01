@@ -72,6 +72,13 @@ describe('readRoomMessage', () => {
     ]);
   });
 
+  it('reads the ID the room gave the message, and no other', () => {
+    const stanzaId = (by: string, id: string) => xml('stanza-id', { xmlns: 'urn:xmpp:sid:0', by, id });
+    const message = groupchat(`${ROOM}/alice`, 'hi', stanzaId('alice@example.org', 'hers'), stanzaId(ROOM, 'rooms'));
+    assert.equal(readRoomMessage(message, OWN_NICKS)?.stanzaId, 'rooms');
+    assert.equal(readRoomMessage(groupchat(`${ROOM}/alice`, 'hi'), OWN_NICKS)?.stanzaId, undefined);
+  });
+
   it('skips the echo of its own messages, from the bridge and from Slack senders it speaks for', () => {
     assert.equal(readRoomMessage(groupchat(`${ROOM}/slack`, 'hello'), OWN_NICKS), null);
     assert.equal(readRoomMessage(groupchat(`${ROOM}/Zach`, 'hello'), OWN_NICKS), null);

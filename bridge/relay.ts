@@ -1,8 +1,11 @@
 import type { Element } from '@xmpp/xml';
 import type { XmppMention } from './mentions.js';
+import { readStanzaId } from './stanza-ids.js';
 
 export type SlackMessage = {
   channel: string;
+  ts?: string;
+  thread_ts?: string;
   subtype?: string;
   bot_id?: string;
   user?: string;
@@ -14,6 +17,7 @@ export type RoomMessage = {
   nick: string;
   body: string;
   mentions: XmppMention[];
+  stanzaId?: string;
 };
 
 const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast']);
@@ -70,5 +74,6 @@ export const readRoomMessage = (
   if (!body) {
     return null;
   }
-  return { room, nick, body, mentions: readMentions(stanza) };
+  const stanzaId = readStanzaId(stanza, room);
+  return { room, nick, body, mentions: readMentions(stanza), ...(stanzaId ? { stanzaId } : {}) };
 };
