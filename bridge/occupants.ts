@@ -89,6 +89,14 @@ export class RoomOccupants {
     return this.rooms.get(room.toLowerCase())?.get(nick);
   }
 
+  addressesIn(room: string, excludedNicks: ReadonlySet<string>): string[] {
+    const bareRoom = room.toLowerCase();
+    const addresses = [...(this.rooms.get(bareRoom) ?? [])]
+      .filter(([nick]) => !excludedNicks.has(nick))
+      .map(([nick, { jid }]) => jid ?? `${bareRoom}/${nick}`);
+    return [...new Set(addresses)];
+  }
+
   forget(room: string) {
     this.rooms.delete(room.toLowerCase());
   }

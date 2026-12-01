@@ -619,7 +619,7 @@ const withMentions = (cells: readonly Cell[], mentions: readonly TextMention[]):
       covered.length === mention.end - mention.begin &&
       covered.every((each, at) => each.source === mention.begin + at && !(each.style & CODE));
     if (mention && plain) {
-      result.push({ text: `<@${mention.id}>`, style: cell.style, mention: mention.id });
+      result.push({ text: `<${mention.id}>`, style: cell.style, mention: mention.id });
       index += covered.length;
       continue;
     }

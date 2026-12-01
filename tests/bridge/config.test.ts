@@ -74,6 +74,23 @@ describe('readBridgeConfig', () => {
     assert.equal(readBridgeConfig({ ...BASE, XMPP_AVATAR_DOMAINS: 'chat.example.org' }).avatarLinks, undefined);
   });
 
+  it('reads the time zone for dates and the channels that keep broadcasts as text', () => {
+    const defaults = readBridgeConfig(BASE).mentions;
+    assert.equal(defaults.timeZone, 'UTC');
+    assert.deepEqual([...defaults.plainBroadcastChannels], []);
+    const config = readBridgeConfig({
+      ...BASE,
+      SLACKJAW_TIME_ZONE: 'Australia/Perth',
+      SLACK_NO_BROADCAST_CHANNELS: 'c0123, C0456 ,',
+    }).mentions;
+    assert.equal(config.timeZone, 'Australia/Perth');
+    assert.deepEqual([...config.plainBroadcastChannels], ['C0123', 'C0456']);
+  });
+
+  it('refuses an unknown time zone', () => {
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_TIME_ZONE: 'Perth' }), /SLACKJAW_TIME_ZONE/);
+  });
+
   it('refuses half of the single-channel variables', () => {
     assert.throws(
       () => readBridgeConfig({ ...BASE, SLACK_BRIDGE_CHANNEL: 'C1' }),

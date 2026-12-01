@@ -24,7 +24,8 @@
         "channels:join",
         "chat:write",
         "chat:write.customize",
-        "users:read"
+        "users:read",
+        "usergroups:read"
       ]
     }
   },

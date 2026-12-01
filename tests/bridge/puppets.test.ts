@@ -147,6 +147,14 @@ describe('Puppets', () => {
     assert.equal(puppets.nickIn('other@muc.slack.example.org', alice), 'Alice');
   });
 
+  it('lists the addresses of the given Slack people who are in a room', async () => {
+    const puppets = new Puppets(new FakeRooms(), DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    await puppets.speak(ROOM, { userId: 'U2', username: 'alice' }, 'hello');
+    await puppets.speak('other@muc.slack.example.org', { userId: 'U3', username: 'bob' }, 'hey');
+    assert.deepEqual(puppets.addressesOfSlackUsersIn(ROOM, ['U2', 'U3', 'U9']), [`alice@${DOMAIN}`]);
+  });
+
   it('knows which Slack person is behind a puppet address', async () => {
     const puppets = new Puppets(new FakeRooms(), DOMAIN, silent);
     await puppets.speak(ROOM, zach, 'hi');

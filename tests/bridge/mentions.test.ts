@@ -13,6 +13,8 @@ describe('slackMentionIds', () => {
     assert.deepEqual(slackMentionIds('hi <@U1> and <@U2|bob>, see <#C1> and <#C2|random>, <!here>'), {
       users: ['U1', 'U2'],
       channels: ['C1', 'C2'],
+      groups: [],
+      broadcast: true,
     });
   });
 });
@@ -88,5 +90,127 @@ describe('xmppToSlack', () => {
 
   it('never pings the whole Slack channel, and escapes the rest', () => {
     assert.equal(xmppToSlack('@here <b> & @channel', [], USERS), '@here &lt;b&gt; &amp; @channel');
+  });
+});
+
+describe('broadcasts, user groups and dates from Slack', () => {
+  const ROOM = 'general@muc.slack.example.org';
+  const ALICE = 'alice@chat.example.org';
+  const GUEST = `${ROOM}/guest`;
+  const BOB_PUPPET = 'bob@user.slack.example.org';
+  const WITH_ROOM = {
+    ...NAMES,
+    everyone: [ALICE, GUEST],
+    groups: new Map([['S1', { handle: 'eng', jids: [ZACH.jid, BOB_PUPPET] }]]),
+    dates: { timeZone: 'Australia/Perth', now: () => new Date('2020-01-01T00:00:00Z') },
+  };
+
+  it('keeps @here, @channel and @everyone, and references every person in the room from each', () => {
+    assert.deepEqual(slackToXmpp('🎉 <!here> and <!channel|@channel>', WITH_ROOM), {
+      body: '🎉 @here and @channel',
+      mentions: [
+        { begin: 2, end: 7, jid: ALICE },
+        { begin: 2, end: 7, jid: GUEST },
+        { begin: 12, end: 20, jid: ALICE },
+        { begin: 12, end: 20, jid: GUEST },
+      ],
+    });
+  });
+
+  it('keeps a user group handle, and references its members in the room', () => {
+    assert.deepEqual(slackToXmpp('ping <!subteam^S1|@eng> <!subteam^S1>', WITH_ROOM), {
+      body: 'ping @eng @eng',
+      mentions: [
+        { begin: 5, end: 9, jid: ZACH.jid },
+        { begin: 5, end: 9, jid: BOB_PUPPET },
+        { begin: 10, end: 14, jid: ZACH.jid },
+        { begin: 10, end: 14, jid: BOB_PUPPET },
+      ],
+    });
+  });
+
+  it('references nobody for groups it does not know or rooms without people', () => {
+    assert.deepEqual(slackToXmpp('<!subteam^S9|@ops> <!here>', { ...WITH_ROOM, everyone: [] }), {
+      body: '@ops @here',
+      mentions: [],
+    });
+  });
+
+  it('references nobody from inside code', () => {
+    assert.deepEqual(slackToXmpp('`<!here>` ```<!subteam^S1|@eng>```', WITH_ROOM), {
+      body: '`@here`\n```\n@eng\n```',
+      mentions: [],
+    });
+  });
+
+  it('formats dates in the configured time zone', () => {
+    assert.equal(
+      slackToXmpp('due <!date^1392734382^{date_short_pretty} at {time}|Feb 18, 2014 PST>', WITH_ROOM).body,
+      'due Feb 18, 2014 at 10:39 PM',
+    );
+    assert.equal(
+      slackToXmpp('<!date^1392734382^{date_num}^https://a.b/x|fallback>', WITH_ROOM).body,
+      '2014-02-18 (https://a.b/x)',
+    );
+  });
+
+  it('shows the fallback text for dates it cannot format', () => {
+    assert.equal(slackToXmpp('<!date^1392734382^{fortnight}|in a while>', WITH_ROOM).body, 'in a while');
+    assert.equal(slackToXmpp('<!date^1392734382^{date}|without a zone>', NAMES).body, 'without a zone');
+  });
+
+  it('finds the user groups and broadcasts a message mentions', () => {
+    assert.deepEqual(slackMentionIds('<!subteam^S1|@eng> <!subteam^S1>'), {
+      users: [],
+      channels: [],
+      groups: ['S1'],
+      broadcast: false,
+    });
+    assert.equal(slackMentionIds('<!channel>').broadcast, true);
+    assert.equal(slackMentionIds('<!date^1^{date}|x>').broadcast, false);
+  });
+});
+
+describe('broadcasts and user groups from XMPP', () => {
+  const USERS = { byNick: new Map([['Zach', 'U1']]), byJid: new Map<string, string>() };
+  const TARGETS = {
+    broadcasts: true,
+    groups: new Map([
+      ['eng', 'S1'],
+      ['eng-leads', 'S2'],
+    ]),
+  };
+
+  it('turns @here, @channel and @everyone into Slack broadcasts', () => {
+    assert.equal(
+      xmppToSlack('@here, @Channel and @everyone.', [], USERS, TARGETS),
+      '<!here>, <!channel> and <!everyone>.',
+    );
+  });
+
+  it('keeps broadcasts as plain text when the channel turned them off', () => {
+    assert.equal(xmppToSlack('@here @eng', [], USERS, { ...TARGETS, broadcasts: false }), '@here <!subteam^S1>');
+  });
+
+  it('turns @handle into a user group mention, preferring the longest handle', () => {
+    assert.equal(
+      xmppToSlack('@eng-leads and @ENG: see @eng-x', [], USERS, TARGETS),
+      '<!subteam^S2> and <!subteam^S1>: see @eng-x',
+    );
+  });
+
+  it('leaves words that only contain a broadcast or handle alone', () => {
+    assert.equal(
+      xmppToSlack('mail me@here or @hereabouts or @engineering', [], USERS, TARGETS),
+      'mail me@here or @hereabouts or @engineering',
+    );
+  });
+
+  it('does not broadcast from inside code', () => {
+    assert.equal(xmppToSlack('`@here`\n```\n@eng\n```', [], USERS, TARGETS), '`@here`\n```\n@eng\n```');
+  });
+
+  it('keeps Slack people mentions alongside broadcasts', () => {
+    assert.equal(xmppToSlack('Zach: @here 🎉 @eng', [], USERS, TARGETS), '<@U1>: <!here> 🎉 <!subteam^S1>');
   });
 });

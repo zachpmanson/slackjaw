@@ -75,6 +75,11 @@ export class Puppets {
     return { byNick, byJid: this.userIds };
   }
 
+  addressesOfSlackUsersIn(room: string, userIds: readonly string[]): string[] {
+    const wanted = new Set(userIds);
+    return [...this.rooms.occupantsIn(room).keys()].map(bare).filter((jid) => wanted.has(this.userIds.get(jid) ?? ''));
+  }
+
   speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<string | undefined> {
     const jid = this.jidFor(sender);
     if (sender.botId) {

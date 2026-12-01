@@ -138,6 +138,20 @@ describe('RoomOccupants', () => {
     assert.deepEqual(occupants.at(ROOM, 'zpm'), { jid: 'zach@chat.example.org', photoHash: HASH });
   });
 
+  it('lists the address of each person in a room, by real JID or else by room nick', () => {
+    const occupants = tracked(
+      presence('Zach', { jid: 'zach@chat.example.org/phone' }),
+      presence('Zach on laptop', { jid: 'zach@chat.example.org/laptop' }),
+      presence('guest'),
+      presence('slack'),
+    );
+    assert.deepEqual(occupants.addressesIn(ROOM.toUpperCase(), new Set(['slack'])), [
+      'zach@chat.example.org',
+      `${ROOM}/guest`,
+    ]);
+    assert.deepEqual(occupants.addressesIn('other@muc.slack.example.org', new Set()), []);
+  });
+
   it('forgets a room the bridge left', () => {
     const occupants = tracked(presence('Zach', { jid: 'zach@chat.example.org', photo: HASH }));
     occupants.forget(ROOM.toUpperCase());
