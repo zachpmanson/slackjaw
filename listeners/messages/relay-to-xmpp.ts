@@ -1,5 +1,6 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
 import type { Element } from '@xmpp/xml';
+import { asXmppAction, SLACK_ACTION_SUBTYPE } from '../../bridge/actions.js';
 import { slackAvatarUrl } from '../../bridge/avatars.js';
 import type { BridgeLogger, Bridges } from '../../bridge/bridges.js';
 import type { CatchUp } from '../../bridge/catch-up.js';
@@ -257,7 +258,8 @@ const relayText = async (
     dates: mentionContext.dates,
     format: mentionContext.format,
   });
-  const { body, mentions, extra } = await threaded(converted, slackMessage, room, {
+  const spoken = slackMessage.subtype === SLACK_ACTION_SUBTYPE ? asXmppAction(converted) : converted;
+  const { body, mentions, extra } = await threaded(spoken, slackMessage, room, {
     client,
     puppets,
     messageIds,

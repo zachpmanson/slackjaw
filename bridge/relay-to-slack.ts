@@ -1,3 +1,4 @@
+import { readXmppAction, slackAction } from './actions.js';
 import type { BridgeLogger, Bridges } from './bridges.js';
 import { xmppToSlack } from './mentions.js';
 import type { MessageIds } from './message-ids.js';
@@ -86,13 +87,15 @@ export const relayToSlack =
       }
       return;
     }
-    const text = xmppToSlack(
-      body,
-      mentions,
+    const action = readXmppAction({ body, mentions });
+    const converted = xmppToSlack(
+      action?.body ?? body,
+      action?.mentions ?? mentions,
       slackUsers,
       { broadcasts: deps.broadcastsIn(channel), groups: await deps.userGroupHandles() },
       deps.xmppFormat,
     );
+    const text = action ? slackAction(converted) : converted;
     const iconUrl = avatarUrl(rooms.occupantAt(room, nick), avatarLinks);
     const postedTs: string[] = [];
     try {

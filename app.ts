@@ -7,6 +7,7 @@ import { readBridgeConfig } from './bridge/config.js';
 import { DirectMessages } from './bridge/direct-messages.js';
 import { DirectPartners } from './bridge/direct-partners.js';
 import { HttpUpload } from './bridge/http-upload.js';
+import { JoinPartNotices } from './bridge/join-part.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { createPositionWriter, loadPositions, Positions } from './bridge/positions.js';
 import { Puppets } from './bridge/puppets.js';
@@ -19,6 +20,7 @@ import { slackHistory } from './bridge/slack-history.js';
 import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { rootInSlack, ThreadRoots } from './bridge/threads.js';
+import { Topics } from './bridge/topics.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
 import commandListeners from './listeners/commands/index.js';
@@ -31,6 +33,7 @@ import {
   relaySlackMessage,
 } from './listeners/messages/relay-to-xmpp.js';
 import { relayReactionsToSlack } from './listeners/reactions/relay-to-slack.js';
+import { slackTopics, slackTopicToXmpp } from './listeners/topics/index.js';
 
 const config = readBridgeConfig();
 
@@ -75,6 +78,31 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       async (sender) => (await avatars.of(sender))?.hash,
     );
     const people = new SlackPeople(listSlackPeople(app.client), config.xmpp.domain);
+    const topics = new Topics({
+      bridges,
+      rooms,
+      slack: slackTopics(app.client),
+      toXmpp: slackTopicToXmpp(app.client, puppets, config.xmppFormat),
+      logger: app.logger,
+    });
+    rooms.onSubjectChange((change) => topics.fromXmpp(change));
+    if (config.joinPart) {
+      const notices = new JoinPartNotices({
+        channelFor: (room) => bridges.channelFor(room),
+        isBridgeOccupant: (room, nick) => rooms.isBridgeNick(room, nick),
+        post: async ({ channel, text }) => {
+          await app.client.chat.postMessage({
+            channel,
+            text,
+            blocks: [{ type: 'context', elements: [{ type: 'mrkdwn', text }] }],
+          });
+        },
+        delayMs: config.joinPart.delayMs,
+        logger: app.logger,
+      });
+      rooms.onPresence((presence, context) => notices.observe(presence, context));
+      rooms.onReconnect(() => notices.reset());
+    }
     const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
     const xmppFileUploads = {
       files: app.client.files,
@@ -187,7 +215,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     );
     await joined;
 
-    registerListeners(app, { ...relayContext, bridges, order: catchUp });
+    registerListeners(app, { ...relayContext, bridges, order: catchUp, topics });
     directMessageListeners.register(app, {
       directMessages,
       people,
@@ -206,7 +234,9 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     });
     await app.start();
     try {
-      await reconcile(bridges, slackDirectory(app.client), app.logger);
+      await reconcile(bridges, slackDirectory(app.client), app.logger, (channel) =>
+        topics.reconcile(channel.id, { topic: channel.topic, purpose: channel.purpose }),
+      );
     } catch (error) {
       app.logger.error('Unable to catch up with Slack channels; existing bridges keep running', error);
     }

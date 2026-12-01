@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { type AddressCommand, readAddressCommands } from './address-commands.js';
 import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
+import type { JoinPartConfig } from './join-part.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
 import { DEFAULT_MESSAGE_LENGTH, MIN_MESSAGE_LENGTH, SLACK_TEXT_LIMIT } from './split-message.js';
@@ -47,6 +48,7 @@ export type BridgeConfig = {
   addressCommands: AddressCommand[];
   xmppFormat: XmppFormat;
   messageLength: number;
+  joinPart?: JoinPartConfig;
 };
 
 export type MentionConfig = {
@@ -113,6 +115,34 @@ const readCatchUp = (env: Env): CatchUpLimits => ({
   maxAgeMs: readCount(env, 'SLACKJAW_CATCH_UP_HOURS', 24) * 3_600_000,
   maxMessages: Math.floor(readCount(env, 'SLACKJAW_CATCH_UP_MESSAGES', 100)),
 });
+
+const SWITCH_SPELLINGS: Record<string, boolean> = {
+  '': false,
+  '0': false,
+  false: false,
+  no: false,
+  off: false,
+  '1': true,
+  true: true,
+  yes: true,
+  on: true,
+};
+
+const readSwitch = (env: Env, name: string): boolean => {
+  const value = env[name]?.trim().toLowerCase() ?? '';
+  const on = SWITCH_SPELLINGS[value];
+  if (on === undefined) {
+    throw new Error(`${name} must be on or off, not ${env[name]}`);
+  }
+  return on;
+};
+
+const DEFAULT_JOIN_PART_DELAY_SECONDS = 30;
+
+const readJoinPart = (env: Env): JoinPartConfig | undefined =>
+  readSwitch(env, 'SLACKJAW_SHOW_JOIN_PART')
+    ? { delayMs: readCount(env, 'SLACKJAW_JOIN_PART_DELAY', DEFAULT_JOIN_PART_DELAY_SECONDS) * 1000 }
+    : undefined;
 
 const readLegacyBridge = (env: Env): LegacyBridge | undefined => {
   const channel = env.SLACK_BRIDGE_CHANNEL;
@@ -207,5 +237,6 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     addressCommands: readAddressCommands(env.SLACKJAW_ADDRESS_COMMANDS, directMessages.allowedDomains),
     xmppFormat: readXmppFormat(env.SLACKJAW_XMPP_FORMAT),
     messageLength: readMessageLength(env),
+    joinPart: readJoinPart(env),
   };
 };

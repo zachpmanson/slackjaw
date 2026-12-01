@@ -1,4 +1,5 @@
 import type { Element } from '@xmpp/xml';
+import { SLACK_ACTION_SUBTYPE } from './actions.js';
 import { readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
@@ -44,7 +45,13 @@ export type RoomMessage = {
   reply?: RoomReply;
 };
 
-const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast', 'bot_message', 'file_share']);
+const RELAYED_SLACK_SUBTYPES = new Set([
+  undefined,
+  'thread_broadcast',
+  'bot_message',
+  'file_share',
+  SLACK_ACTION_SUBTYPE,
+]);
 
 export const isOwnSlackMessage = (message: SlackMessage, own: OwnSlackIdentity): boolean =>
   message.user === own.userId ||

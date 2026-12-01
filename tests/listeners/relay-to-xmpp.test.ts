@@ -551,3 +551,27 @@ describe('relaySlackMessage', () => {
     );
   });
 });
+
+describe('Slack /me actions', () => {
+  it('relays a /me message as a XEP-0245 action from the sender’s puppet', async () => {
+    const [spoken] = await relay({
+      type: 'message',
+      subtype: 'me_message',
+      user: 'U0BOB',
+      text: 'waves at <@U0ALICE>',
+      ts: '1764547200.000900',
+    });
+    assert.equal(spoken.sender.userId, 'U0BOB');
+    assert.equal(spoken.body, '/me waves at @Real U0ALICE');
+    assert.deepEqual(spoken.mentions, [{ begin: 13, end: 26, jid: 'u0alice@user.example.org' }]);
+  });
+
+  it('keeps the formatting of an action', async () => {
+    const [spoken] = await relay({ type: 'message', subtype: 'me_message', user: 'U0BOB', text: 'is *very* late' });
+    assert.equal(spoken.body, '/me is *very* late');
+  });
+
+  it('does not relay a /me message from the bridge itself', async () => {
+    assert.deepEqual(await relay({ type: 'message', subtype: 'me_message', user: 'U0SLACKJAW', text: 'waves' }), []);
+  });
+});

@@ -27,6 +27,8 @@
         "channels:read",
         "groups:read",
         "channels:join",
+        "channels:write.topic",
+        "groups:write.topic",
         "chat:write",
         "chat:write.customize",
         "commands",

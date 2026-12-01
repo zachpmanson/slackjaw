@@ -6,6 +6,8 @@ export type ChannelInfo = {
   isArchived: boolean;
   isMember: boolean;
   isPrivate?: boolean;
+  topic?: string;
+  purpose?: string;
 };
 
 export type SlackDirectory = {
@@ -16,7 +18,12 @@ export type SlackDirectory = {
 
 const REMOVED_STATUSES = new Set(['left', 'deleted']);
 
-export const reconcile = async (bridges: Bridges, slack: SlackDirectory, logger: BridgeLogger): Promise<void> => {
+export const reconcile = async (
+  bridges: Bridges,
+  slack: SlackDirectory,
+  logger: BridgeLogger,
+  onBridged: (channel: ChannelInfo) => Promise<void> = async () => {},
+): Promise<void> => {
   for (const channel of await slack.listPublicChannels()) {
     if (channel.isMember || channel.isArchived || REMOVED_STATUSES.has(bridges.status(channel.id) ?? '')) {
       continue;
@@ -38,6 +45,12 @@ export const reconcile = async (bridges: Bridges, slack: SlackDirectory, logger:
       }
     } catch (error) {
       logger.error(`Unable to bridge #${channel.name} (${channel.id})`, error);
+      continue;
+    }
+    if (!channel.isArchived) {
+      await onBridged(channel).catch((error) =>
+        logger.warn(`Unable to catch up with #${channel.name} (${channel.id})`, error),
+      );
     }
   }
 

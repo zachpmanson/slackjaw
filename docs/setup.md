@@ -56,6 +56,8 @@
 | `SLACKJAW_ADDRESS_COMMANDS`    | Optional. `/slippy=slippy@chat.example.org,/fox=fox@chat.example.org`; see below            |
 | `SLACKJAW_XMPP_FORMAT`         | `styling` (default, XEP-0393) or `markdown`; how XMPP messages write formatting             |
 | `SLACKJAW_MESSAGE_LENGTH`      | `4000` (default), up to `40000`; longer messages from XMPP are split into several in Slack  |
+| `SLACKJAW_SHOW_JOIN_PART`      | Optional. `on` posts joins and leaves on XMPP in Slack. Default: `off`                      |
+| `SLACKJAW_JOIN_PART_DELAY`     | `30` (default), seconds join and leave notices wait, to gather them into one                |
 
 ## Slash commands for XMPP addresses
 
