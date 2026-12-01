@@ -7,14 +7,24 @@ import {
   fileNameFromUrl,
   relayXmppFile,
   type SlackFileUploads,
+  shareTsIn,
 } from '../../bridge/xmpp-files.js';
 
 const HOSTS = new Set(['chat.example.org']);
 const URL_ON_HOST = 'https://chat.example.org/upload/abc/def/Report%202026.pdf';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
-const fakeSlack = () => {
-  const calls: unknown[] = [];
+type Shares = { public?: Record<string, { ts?: string }[]>; private?: Record<string, { ts?: string }[]> };
+
+const fakeSlack = ({
+  sharedOnComplete,
+  sharesByInfoCall = [],
+}: {
+  sharedOnComplete?: Shares;
+  sharesByInfoCall?: Shares[];
+} = {}) => {
+  const calls: [string, unknown][] = [];
+  let infoCalls = 0;
   const files: SlackFileUploads = {
     async getUploadURLExternal(args) {
       calls.push(['getUploadURLExternal', args]);
@@ -22,10 +32,18 @@ const fakeSlack = () => {
     },
     async completeUploadExternal(args) {
       calls.push(['completeUploadExternal', args]);
+      return { files: [{ id: 'F9', ...(sharedOnComplete ? { shares: sharedOnComplete } : {}) }] };
+    },
+    async info(args) {
+      calls.push(['info', args]);
+      const shares = sharesByInfoCall[infoCalls++];
+      return { file: { id: 'F9', ...(shares ? { shares } : {}) } };
     },
   };
   return { calls, files };
 };
+
+const NO_WAITS = [0, 0, 0];
 
 const web = (body = 'pdf bytes', uploadStatus = 200) => {
   const requests: string[] = [];
@@ -78,7 +96,7 @@ describe('relayXmppFile', () => {
       { channel: 'C1' },
       { files: slack.files, urlHosts: HOSTS, maxBytes: 1024, logger: silent, fetcher: http.fetcher },
     );
-    assert.equal(shared, true);
+    assert.ok(shared);
     assert.deepEqual(http.requests, [`GET ${URL_ON_HOST}`, 'POST https://files.slack.com/upload/v1/xyz']);
     assert.deepEqual(slack.calls, [
       ['getUploadURLExternal', { filename: 'Report 2026.pdf', length: 9 }],
@@ -107,7 +125,7 @@ describe('relayXmppFile', () => {
         fetcher: web().fetcher,
       },
     );
-    assert.equal(shared, true);
+    assert.ok(shared);
     assert.deepEqual(slack.calls[1], [
       'completeUploadExternal',
       {
@@ -125,13 +143,13 @@ describe('relayXmppFile', () => {
       { channel: 'C1' },
       { files: fakeSlack().files, urlHosts: HOSTS, maxBytes: 3, logger: silent, fetcher: web().fetcher },
     );
-    assert.equal(tooLarge, false);
+    assert.equal(tooLarge, undefined);
     const refused = await relayXmppFile(
       { nick: 'Bob', body: URL_ON_HOST },
       { channel: 'C1' },
       { files: fakeSlack().files, urlHosts: HOSTS, maxBytes: 1024, logger: silent, fetcher: web('x', 500).fetcher },
     );
-    assert.equal(refused, false);
+    assert.equal(refused, undefined);
   });
 
   it('does nothing for messages without a file link', async () => {
@@ -141,7 +159,56 @@ describe('relayXmppFile', () => {
       { channel: 'C1' },
       { files: slack.files, urlHosts: HOSTS, maxBytes: 1024, logger: silent, fetcher: web().fetcher },
     );
-    assert.equal(shared, false);
+    assert.equal(shared, undefined);
     assert.deepEqual(slack.calls, []);
+  });
+});
+
+describe('where Slack posted an uploaded file', () => {
+  const upload = (slack: ReturnType<typeof fakeSlack>, destination: { channel: string; threadTs?: string }) =>
+    relayXmppFile({ nick: 'Bob', body: URL_ON_HOST }, destination, {
+      files: slack.files,
+      urlHosts: HOSTS,
+      maxBytes: 1024,
+      logger: silent,
+      fetcher: web().fetcher,
+      shareWaitsMs: NO_WAITS,
+    });
+
+  it('takes the ts from the completed upload when Slack has already shared it', async () => {
+    const slack = fakeSlack({ sharedOnComplete: { public: { C1: [{ ts: '1700000001.000200' }] } } });
+    const shared = await upload(slack, { channel: 'C1' });
+    assert.equal(await shared?.postedTs(), '1700000001.000200');
+    assert.equal(
+      slack.calls.some(([method]) => method === 'info'),
+      false,
+    );
+  });
+
+  it('asks Slack again until the share shows up when the upload finished first', async () => {
+    const slack = fakeSlack({
+      sharesByInfoCall: [{}, { private: { G1: [{ ts: '1700000002.000300' }] } }],
+    });
+    const shared = await upload(slack, { channel: 'G1', threadTs: '1700000000.000100' });
+    assert.equal(await shared?.postedTs(), '1700000002.000300');
+    assert.deepEqual(
+      slack.calls.filter(([method]) => method === 'info'),
+      [
+        ['info', { file: 'F9' }],
+        ['info', { file: 'F9' }],
+      ],
+    );
+  });
+
+  it('only takes a share in the channel it uploaded to', () => {
+    assert.equal(shareTsIn({ shares: { public: { C2: [{ ts: '1' }] } } }, 'C1'), undefined);
+    assert.equal(shareTsIn({ shares: { public: { C1: [{}, { ts: '2' }] } } }, 'C1'), '2');
+  });
+
+  it('gives up after a bounded number of tries', async () => {
+    const slack = fakeSlack();
+    const shared = await upload(slack, { channel: 'C1' });
+    assert.equal(await shared?.postedTs(), undefined);
+    assert.equal(slack.calls.filter(([method]) => method === 'info').length, NO_WAITS.length);
   });
 });

@@ -2,6 +2,16 @@ import type { BridgeLogger } from './bridges.js';
 import { downloadCapped, type Fetcher } from './downloads.js';
 import { escapeForSlack, type RoomMessage } from './relay.js';
 
+type SlackFileShare = { ts?: string };
+
+type SharedSlackFile = {
+  id?: string;
+  shares?: {
+    public?: Record<string, SlackFileShare[]>;
+    private?: Record<string, SlackFileShare[]>;
+  };
+};
+
 export type SlackFileUploads = {
   getUploadURLExternal(args: { filename: string; length: number }): Promise<{ upload_url?: string; file_id?: string }>;
   completeUploadExternal(args: {
@@ -9,7 +19,8 @@ export type SlackFileUploads = {
     channel_id: string;
     thread_ts?: string;
     initial_comment?: string;
-  }): Promise<unknown>;
+  }): Promise<{ files?: SharedSlackFile[] }>;
+  info(args: { file: string }): Promise<{ file?: SharedSlackFile }>;
 };
 
 export type XmppFileRelay = {
@@ -19,6 +30,7 @@ export type XmppFileRelay = {
   logger: BridgeLogger;
   formatCaption?: (caption: string) => string;
   fetcher?: Fetcher;
+  shareWaitsMs?: readonly number[];
 };
 
 export type XmppFileDestination = {
@@ -26,7 +38,34 @@ export type XmppFileDestination = {
   threadTs?: string;
 };
 
+export type SharedFile = {
+  postedTs: () => Promise<string | undefined>;
+};
+
 const TRANSFER_TIMEOUT_MS = 60_000;
+const SHARE_WAITS_MS = [500, 1000, 2000, 4000];
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export const shareTsIn = (file: SharedSlackFile | undefined, channel: string): string | undefined =>
+  [...(file?.shares?.public?.[channel] ?? []), ...(file?.shares?.private?.[channel] ?? [])].find((share) => share.ts)
+    ?.ts;
+
+export const waitForShareTs = async (
+  files: Pick<SlackFileUploads, 'info'>,
+  fileId: string,
+  channel: string,
+  waitsMs: readonly number[] = SHARE_WAITS_MS,
+): Promise<string | undefined> => {
+  for (const waitMs of waitsMs) {
+    await wait(waitMs);
+    const ts = shareTsIn((await files.info({ file: fileId })).file, channel);
+    if (ts) {
+      return ts;
+    }
+  }
+  return undefined;
+};
 
 const linkOn = (candidate: string, urlHosts: ReadonlySet<string>): string | undefined => {
   try {
@@ -61,11 +100,16 @@ export const uploadToSlack = async (
   url: string,
   destination: XmppFileDestination,
   comment: string,
-  { files, maxBytes, fetcher = fetch }: Pick<XmppFileRelay, 'files' | 'maxBytes' | 'fetcher'>,
-): Promise<boolean> => {
+  {
+    files,
+    maxBytes,
+    fetcher = fetch,
+    shareWaitsMs,
+  }: Pick<XmppFileRelay, 'files' | 'maxBytes' | 'fetcher' | 'shareWaitsMs'>,
+): Promise<SharedFile | undefined> => {
   const download = await downloadCapped(url, { maxBytes, timeoutMs: TRANSFER_TIMEOUT_MS, fetcher });
   if (download.kind === 'too-large') {
-    return false;
+    return undefined;
   }
   const filename = fileNameFromUrl(url);
   const { upload_url, file_id } = await files.getUploadURLExternal({ filename, length: download.data.byteLength });
@@ -80,23 +124,29 @@ export const uploadToSlack = async (
   if (!response.ok) {
     throw new Error(`Slack refused the upload of ${filename} with HTTP ${response.status}`);
   }
-  await files.completeUploadExternal({
+  const completed = await files.completeUploadExternal({
     files: [{ id: file_id, title: filename }],
     channel_id: destination.channel,
     ...(destination.threadTs ? { thread_ts: destination.threadTs } : {}),
     initial_comment: comment,
   });
-  return true;
+  const sharedAt = shareTsIn(
+    completed.files?.find((file) => file.id === file_id),
+    destination.channel,
+  );
+  return {
+    postedTs: async () => sharedAt ?? waitForShareTs(files, file_id, destination.channel, shareWaitsMs),
+  };
 };
 
 export const relayXmppFile = async (
   message: Pick<RoomMessage, 'nick' | 'body' | 'oobUrl'>,
   destination: XmppFileDestination,
   relay: XmppFileRelay,
-): Promise<boolean> => {
+): Promise<SharedFile | undefined> => {
   const url = fileLinkIn(message, relay.urlHosts);
   if (!url) {
-    return false;
+    return undefined;
   }
   const caption = message.body.replace(url, '').trim();
   const comment = fileComment(message.nick, caption && (relay.formatCaption?.(caption) ?? escapeForSlack(caption)));
@@ -104,6 +154,6 @@ export const relayXmppFile = async (
     return await uploadToSlack(url, destination, comment, relay);
   } catch (error) {
     relay.logger.warn(`Unable to bridge the XMPP file ${url} to Slack`, error);
-    return false;
+    return undefined;
   }
 };
