@@ -32,10 +32,10 @@ export const decodeSlackEntities = (text: string): string =>
 export const escapeForSlack = (text: string): string =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 
-export const formatForXmpp = (senderName: string, text: string): string =>
-  `<${senderName}> ${decodeSlackEntities(text)}`;
-
-export const readRoomMessage = (stanza: Element, ownNicks: ReadonlyMap<string, string>): RoomMessage | null => {
+export const readRoomMessage = (
+  stanza: Element,
+  ownNicks: ReadonlyMap<string, ReadonlySet<string>>,
+): RoomMessage | null => {
   if (!stanza.is('message') || stanza.attrs.type !== 'groupchat') {
     return null;
   }
@@ -46,8 +46,8 @@ export const readRoomMessage = (stanza: Element, ownNicks: ReadonlyMap<string, s
   }
   const room = from.slice(0, slash).toLowerCase();
   const nick = from.slice(slash + 1);
-  const ownNick = ownNicks.get(room);
-  if (ownNick === undefined || nick === ownNick) {
+  const roomNicks = ownNicks.get(room);
+  if (!roomNicks || roomNicks.has(nick)) {
     return null;
   }
   if (stanza.getChild('delay', 'urn:xmpp:delay')) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { xml } from '@xmpp/client';
+import { xml } from '@xmpp/component';
 import { configFormSubmit, missingConfigFields, readJoinPresence } from '../../bridge/muc-stanzas.js';
 import { roomCandidates } from '../../bridge/room-names.js';
 
@@ -14,11 +14,18 @@ const selfPresence = (...codes: string[]) =>
     xml('x', { xmlns: MUC_USER }, ...codes.map((code) => xml('status', { code }))),
   );
 
+const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
+
 const errorPresence = (condition: string) =>
   xml(
     'presence',
     { from: `${ROOM}/slack`, type: 'error' },
-    xml('error', { type: 'cancel' }, xml(condition, { xmlns: 'urn:ietf:params:xml:ns:xmpp-stanzas' })),
+    xml(
+      'error',
+      { type: 'cancel' },
+      xml('text', { xmlns: STANZA_ERRORS }, 'Explanation from the server'),
+      xml(condition, { xmlns: STANZA_ERRORS }),
+    ),
   );
 
 describe('readJoinPresence', () => {
@@ -54,7 +61,9 @@ describe('configFormSubmit', () => {
   );
 
   it('keeps current values and overrides the requested ones', () => {
-    const query = configFormSubmit(ROOM, form, { 'muc#roomconfig_roomname': '#general' }).getChild('query');
+    const query = configFormSubmit('bridge.example.org/slackjaw', ROOM, form, {
+      'muc#roomconfig_roomname': '#general',
+    }).getChild('query');
     const fields = query?.getChild('x')?.getChildren('field') ?? [];
     assert.deepEqual(
       fields.map((field) => [field.attrs.var, field.getChildText('value')]),

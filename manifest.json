@@ -43,7 +43,8 @@
         "channel_left",
         "group_left",
         "channel_deleted",
-        "group_deleted"
+        "group_deleted",
+        "user_change"
       ]
     },
     "interactivity": {

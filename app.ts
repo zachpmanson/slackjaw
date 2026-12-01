@@ -2,6 +2,7 @@ import { App, LogLevel } from '@slack/bolt';
 import 'dotenv/config';
 import { Bridges } from './bridge/bridges.js';
 import { readBridgeConfig } from './bridge/config.js';
+import { Puppets } from './bridge/puppets.js';
 import { reconcile } from './bridge/reconcile.js';
 import { escapeForSlack } from './bridge/relay.js';
 import { slackDirectory } from './bridge/slack-directory.js';
@@ -46,7 +47,7 @@ const app = new App({
     if (!botUserId) {
       throw new Error('Slack auth.test returned no bot user');
     }
-    registerListeners(app, bridges, rooms, botUserId);
+    registerListeners(app, bridges, new Puppets(rooms, config.xmpp.domain, app.logger), botUserId);
     await app.start();
     try {
       await reconcile(bridges, slackDirectory(app.client), app.logger);

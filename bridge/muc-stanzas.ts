@@ -1,4 +1,4 @@
-import { xml } from '@xmpp/client';
+import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 
 const MUC = 'http://jabber.org/protocol/muc';
@@ -8,6 +8,8 @@ const MUC_ADMIN = `${MUC}#admin`;
 const DATA_FORMS = 'jabber:x:data';
 const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
 
+export type Affiliation = 'owner' | 'member';
+
 export type JoinResult =
   | { kind: 'joined' | 'created'; nick: string }
   | { kind: 'conflict' }
@@ -15,17 +17,17 @@ export type JoinResult =
 
 export const bareJid = (jid: string): string => jid.split('/')[0].toLowerCase();
 
-export const joinPresence = (room: string, nick: string): Element =>
-  xml('presence', { to: `${room}/${nick}` }, xml('x', { xmlns: MUC }, xml('history', { maxstanzas: '0' })));
+export const joinPresence = (from: string, room: string, nick: string): Element =>
+  xml('presence', { from, to: `${room}/${nick}` }, xml('x', { xmlns: MUC }, xml('history', { maxstanzas: '0' })));
 
-export const leavePresence = (room: string, nick: string): Element =>
-  xml('presence', { to: `${room}/${nick}`, type: 'unavailable' });
+export const leavePresence = (from: string, room: string, nick: string): Element =>
+  xml('presence', { from, to: `${room}/${nick}`, type: 'unavailable' });
 
-export const groupchatMessage = (room: string, body: string): Element =>
-  xml('message', { to: room, type: 'groupchat' }, xml('body', {}, body));
+export const groupchatMessage = (from: string, room: string, body: string): Element =>
+  xml('message', { from, to: room, type: 'groupchat' }, xml('body', {}, body));
 
-export const configFormRequest = (room: string): Element =>
-  xml('iq', { type: 'get', to: room }, xml('query', { xmlns: MUC_OWNER }));
+export const configFormRequest = (from: string, room: string): Element =>
+  xml('iq', { from, type: 'get', to: room }, xml('query', { xmlns: MUC_OWNER }));
 
 export const findConfigForm = (response: Element): Element | undefined =>
   response.getChild('query', MUC_OWNER)?.getChild('x', DATA_FORMS);
@@ -38,7 +40,12 @@ export const missingConfigFields = (form: Element, values: Record<string, string
   return Object.keys(values).filter((name) => !present.has(name));
 };
 
-export const configFormSubmit = (room: string, form: Element, values: Record<string, string>): Element => {
+export const configFormSubmit = (
+  from: string,
+  room: string,
+  form: Element,
+  values: Record<string, string>,
+): Element => {
   const fields = submittableFields(form).map((field) => {
     const name = String(field.attrs.var);
     const override = values[name];
@@ -48,16 +55,16 @@ export const configFormSubmit = (room: string, form: Element, values: Record<str
   });
   return xml(
     'iq',
-    { type: 'set', to: room },
+    { from, type: 'set', to: room },
     xml('query', { xmlns: MUC_OWNER }, xml('x', { xmlns: DATA_FORMS, type: 'submit' }, ...fields)),
   );
 };
 
-export const ownerAffiliation = (room: string, jid: string): Element =>
-  xml('iq', { type: 'set', to: room }, xml('query', { xmlns: MUC_ADMIN }, xml('item', { affiliation: 'owner', jid })));
+export const affiliationChange = (from: string, room: string, jid: string, affiliation: Affiliation): Element =>
+  xml('iq', { from, type: 'set', to: room }, xml('query', { xmlns: MUC_ADMIN }, xml('item', { affiliation, jid })));
 
-export const directInvite = (room: string, jid: string, reason: string): Element =>
-  xml('message', { to: jid }, xml('x', { xmlns: 'jabber:x:conference', jid: room, reason }));
+export const directInvite = (from: string, room: string, jid: string, reason: string): Element =>
+  xml('message', { from, to: jid }, xml('x', { xmlns: 'jabber:x:conference', jid: room, reason }));
 
 export const readJoinPresence = (stanza: Element): JoinResult | null => {
   if (!stanza.is('presence')) {
@@ -66,7 +73,7 @@ export const readJoinPresence = (stanza: Element): JoinResult | null => {
   if (stanza.attrs.type === 'error') {
     const condition =
       stanza.getChild('error')?.children.find((child): child is Element => {
-        return typeof child !== 'string' && child.attrs.xmlns === STANZA_ERRORS;
+        return typeof child !== 'string' && child.attrs.xmlns === STANZA_ERRORS && child.name !== 'text';
       })?.name ?? 'unknown';
     return condition === 'conflict' ? { kind: 'conflict' } : { kind: 'refused', condition };
   }

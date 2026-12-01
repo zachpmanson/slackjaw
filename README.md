@@ -1,12 +1,23 @@
 # slackjaw
 
-Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC) room, both ways.
+Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC) room, both ways. Each Slack person speaks in XMPP from their own address.
 
-- Slack to XMPP: each message from a person in a bridged channel goes to its room as `<Display Name> text`.
+- Slack to XMPP: each message from a person in a bridged channel goes to its room from `<slack username>@<XMPP_COMPONENT_DOMAIN>`, with their Slack display name as nick.
 - XMPP to Slack: each live message in a bridged room goes to its channel, posted under the sender's nick.
 - The bridge skips its own messages on both sides, Slack edits and deletes, bot posts, and the room history that XMPP replays on join.
 
-Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/client`](https://github.com/xmppjs/xmpp.js).
+Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/component`](https://github.com/xmppjs/xmpp.js).
+
+## How it connects to XMPP
+
+slackjaw is an XMPP component ([XEP-0114](https://xmpp.org/extensions/xep-0114.html)), not a client. The XMPP server gives it a domain of its own, `XMPP_COMPONENT_DOMAIN`, and it can send as any address on that domain without accounts.
+
+- The bridge itself is the bare domain. It creates, configures and owns the rooms.
+- Each Slack person is `<slack username>@<domain>`. A username that is not a valid address uses the Slack user ID.
+- A person joins a room the first time they speak in its channel. In rooms the bridge owns, the bridge makes them a member first.
+- When a person's Slack display name changes, their nick changes with their next message. If the nick is taken, they join as `Name_`.
+
+The domain needs no DNS record or certificate: only the XMPP server it connects to routes it.
 
 ## Which channels are bridged
 
@@ -28,23 +39,41 @@ The bridges are saved in a JSON state file, keyed by Slack channel ID. If the fi
 ## Setup
 
 1. Create the Slack app from [manifest.json](./manifest.json), or let `slack run` create it. After a scope change, reinstall the app.
-2. Create an XMPP account for the bridge, for example with `msg register slack-bridge`. It must be allowed to create rooms on the MUC service.
+2. On the XMPP server, add a component listener for the bridge's domain with a shared secret, and let that domain create rooms on the MUC service. For ejabberd:
+
+   ```yaml
+   listen:
+     - port: 5347
+       ip: "127.0.0.1"
+       module: ejabberd_service
+       hosts:
+         "user.chat.example.org":
+           password: "<shared secret>"
+   acl:
+     slackjaw:
+       server:
+         - "user.chat.example.org"
+   access_rules:
+     muc_create:
+       - allow: local
+       - allow: slackjaw
+   ```
+
 3. Put the variables below in `.env`. `slack run` supplies the two Slack tokens itself.
 
-| Variable               | Example                                                                          |
-| ---------------------- | -------------------------------------------------------------------------------- |
-| `SLACK_BOT_TOKEN`      | `xoxb-…` (only for `pnpm start`)                                                 |
-| `SLACK_APP_TOKEN`      | `xapp-…`, scope `connections:write` (only for `pnpm start`)                      |
-| `XMPP_SERVICE`         | `xmpps://chat.example.org:5223` or `wss://chat.example.org/ws`                   |
-| `XMPP_DOMAIN`          | `chat.example.org`                                                               |
-| `XMPP_USERNAME`        | `slack-bridge`                                                                   |
-| `XMPP_PASSWORD_FILE`   | `/run/agenix/slack-bridge-xmpp-password` (or set `XMPP_PASSWORD`)                |
-| `XMPP_NICK`            | `slack` (default)                                                                |
-| `XMPP_MUC_SERVICE`     | `muc.chat.example.org` (default: `muc.` + `XMPP_DOMAIN`)                         |
-| `XMPP_ROOM_OWNERS`     | `you@chat.example.org,other@chat.example.org`                                    |
-| `SLACKJAW_STATE_FILE`  | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                    |
-| `SLACK_BRIDGE_CHANNEL` | Optional. With `XMPP_ROOM`, bridges this channel to an existing room             |
-| `XMPP_ROOM`            | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it |
+| Variable                       | Example                                                                                |
+| ------------------------------ | -------------------------------------------------------------------------------------- |
+| `SLACK_BOT_TOKEN`              | `xoxb-…` (only for `pnpm start`)                                                       |
+| `SLACK_APP_TOKEN`              | `xapp-…`, scope `connections:write` (only for `pnpm start`)                            |
+| `XMPP_COMPONENT_SERVICE`       | `xmpp://127.0.0.1:5347` (default)                                                      |
+| `XMPP_COMPONENT_DOMAIN`        | `user.chat.example.org`                                                                |
+| `XMPP_COMPONENT_PASSWORD_FILE` | Default: the systemd credential `component-password`. Or set `XMPP_COMPONENT_PASSWORD` |
+| `XMPP_NICK`                    | `slack` (default), the bridge's own nick in each room                                  |
+| `XMPP_MUC_SERVICE`             | `muc.chat.example.org`                                                                 |
+| `XMPP_ROOM_OWNERS`             | `you@chat.example.org,other@chat.example.org`                                          |
+| `SLACKJAW_STATE_FILE`          | default: `$STATE_DIRECTORY/bridges.json`, or `./bridges.json`                          |
+| `SLACK_BRIDGE_CHANNEL`         | Optional. With `XMPP_ROOM`, bridges this channel to an existing room                   |
+| `XMPP_ROOM`                    | Optional. `bridge@conference.chat.example.org`; the bridge never reconfigures it       |
 
 ## Run
 
@@ -60,7 +89,8 @@ nix build      # the package, as naboo runs it
 - `app.ts`: loads the saved bridges, joins their rooms, starts the Bolt app, then catches up with Slack.
 - `bridge/bridges.ts`: which channel goes to which room, and creating, renaming and stopping bridges.
 - `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, stop bridges for channels it left.
-- `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP connection, room joins and room setup.
+- `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP component connection, room joins and room setup.
+- `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
 - `bridge/state-store.ts`: the state file.
 - `bridge/relay.ts`: which messages to relay, and the text conversion.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.

@@ -23,7 +23,7 @@ stdenv.mkDerivation (finalAttrs: {
     inherit (finalAttrs) pname version src;
     fetcherVersion = 3;
     # Update on lockfile changes: `nix build` prints the expected hash on mismatch.
-    hash = "sha256-i6kzi9Pyf1Q8jz31NH4eQP/pUhmpsqfP9hnDeAUyWAg=";
+    hash = "sha256-QaFU9At5iYsPNzzQh7xiqJ06wR/P/KJV+AXTYZrtN4c=";
   };
 
   nativeBuildInputs = [ nodejs_24 pnpm pnpmConfigHook makeWrapper ];

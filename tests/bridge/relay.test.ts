@@ -1,14 +1,14 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import { xml } from '@xmpp/client';
-import { escapeForSlack, formatForXmpp, readRoomMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
+import { xml } from '@xmpp/component';
+import { decodeSlackEntities, escapeForSlack, readRoomMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
 
 const CHANNEL = 'C0BRIDGE';
 const ROOM = 'bridge@conference.example.org';
 const OTHER_ROOM = 'other@conference.example.org';
 const OWN_NICKS = new Map([
-  [ROOM, 'slack'],
-  [OTHER_ROOM, 'slack_'],
+  [ROOM, new Set(['slack', 'Zach'])],
+  [OTHER_ROOM, new Set(['slack_'])],
 ]);
 
 const groupchat = (from: string, body: string, ...extra: ReturnType<typeof xml>[]) =>
@@ -39,8 +39,8 @@ describe('shouldRelaySlackMessage', () => {
 });
 
 describe('text conversion', () => {
-  it('prefixes the Slack sender and decodes Slack entities', () => {
-    assert.equal(formatForXmpp('Zach', 'a &lt; b &amp;&amp; c &gt; d'), '<Zach> a < b && c > d');
+  it('decodes Slack entities', () => {
+    assert.equal(decodeSlackEntities('a &lt; b &amp;&amp; c &gt; d'), 'a < b && c > d');
   });
 
   it('escapes XMPP text for Slack', () => {
@@ -57,8 +57,9 @@ describe('readRoomMessage', () => {
     });
   });
 
-  it('skips the echo of its own message, using the nick it holds in that room', () => {
+  it('skips the echo of its own messages, from the bridge and from Slack senders it speaks for', () => {
     assert.equal(readRoomMessage(groupchat(`${ROOM}/slack`, 'hello'), OWN_NICKS), null);
+    assert.equal(readRoomMessage(groupchat(`${ROOM}/Zach`, 'hello'), OWN_NICKS), null);
     assert.equal(readRoomMessage(groupchat(`${OTHER_ROOM}/slack_`, 'hello'), OWN_NICKS), null);
   });
 

@@ -4,7 +4,6 @@ import { join } from 'node:path';
 export type XmppConfig = {
   service: string;
   domain: string;
-  username: string;
   password: string;
   nick: string;
   mucService: string;
@@ -32,12 +31,14 @@ const requireEnv = (env: Env, name: string): string => {
   return value;
 };
 
-const readXmppPassword = (env: Env): string => {
-  const passwordFile = env.XMPP_PASSWORD_FILE;
+const readComponentPassword = (env: Env): string => {
+  const passwordFile =
+    env.XMPP_COMPONENT_PASSWORD_FILE ||
+    (env.CREDENTIALS_DIRECTORY && join(env.CREDENTIALS_DIRECTORY, 'component-password'));
   if (passwordFile) {
     return readFileSync(passwordFile, 'utf8').trim();
   }
-  return requireEnv(env, 'XMPP_PASSWORD');
+  return requireEnv(env, 'XMPP_COMPONENT_PASSWORD');
 };
 
 const readList = (value: string | undefined): string[] =>
@@ -66,19 +67,15 @@ const readLegacyBridge = (env: Env): LegacyBridge | undefined => {
   return { channel, room };
 };
 
-export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
-  const domain = requireEnv(env, 'XMPP_DOMAIN');
-  return {
-    xmpp: {
-      service: requireEnv(env, 'XMPP_SERVICE'),
-      domain,
-      username: requireEnv(env, 'XMPP_USERNAME'),
-      password: readXmppPassword(env),
-      nick: env.XMPP_NICK || 'slack',
-      mucService: (env.XMPP_MUC_SERVICE || `muc.${domain}`).toLowerCase(),
-      roomOwners: readList(env.XMPP_ROOM_OWNERS),
-    },
-    stateFile: readStateFile(env),
-    legacyBridge: readLegacyBridge(env),
-  };
-};
+export const readBridgeConfig = (env: Env = process.env): BridgeConfig => ({
+  xmpp: {
+    service: env.XMPP_COMPONENT_SERVICE || 'xmpp://127.0.0.1:5347',
+    domain: requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase(),
+    password: readComponentPassword(env),
+    nick: env.XMPP_NICK || 'slack',
+    mucService: requireEnv(env, 'XMPP_MUC_SERVICE').toLowerCase(),
+    roomOwners: readList(env.XMPP_ROOM_OWNERS),
+  },
+  stateFile: readStateFile(env),
+  legacyBridge: readLegacyBridge(env),
+});

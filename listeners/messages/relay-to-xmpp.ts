@@ -1,23 +1,31 @@
 import type { AllMiddlewareArgs, SlackEventMiddlewareArgs } from '@slack/bolt';
 import type { Bridges } from '../../bridge/bridges.js';
-import { formatForXmpp, type SlackMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
-import type { XmppRooms } from '../../bridge/xmpp-rooms.js';
+import type { Puppets, SlackSender } from '../../bridge/puppets.js';
+import { decodeSlackEntities, type SlackMessage, shouldRelaySlackMessage } from '../../bridge/relay.js';
 
-const displayNames = new Map<string, string>();
+const senders = new Map<string, SlackSender>();
 
-const findDisplayName = async (client: AllMiddlewareArgs['client'], userId: string): Promise<string> => {
-  const known = displayNames.get(userId);
+const findSender = async (client: AllMiddlewareArgs['client'], userId: string): Promise<SlackSender> => {
+  const known = senders.get(userId);
   if (known) {
     return known;
   }
   const { user } = await client.users.info({ user: userId });
-  const name = user?.profile?.display_name || user?.real_name || userId;
-  displayNames.set(userId, name);
-  return name;
+  const sender = {
+    userId,
+    username: user?.name,
+    displayName: user?.profile?.display_name || user?.real_name,
+  };
+  senders.set(userId, sender);
+  return sender;
+};
+
+export const forgetSender = (userId: string) => {
+  senders.delete(userId);
 };
 
 export const relayToXmpp =
-  (bridges: Bridges, rooms: XmppRooms) =>
+  (bridges: Bridges, puppets: Puppets) =>
   async ({ message, client, logger }: AllMiddlewareArgs & SlackEventMiddlewareArgs<'message'>) => {
     const slackMessage = message as SlackMessage;
     const room = bridges.roomFor(slackMessage.channel);
@@ -25,8 +33,8 @@ export const relayToXmpp =
       return;
     }
     try {
-      const name = await findDisplayName(client, slackMessage.user as string);
-      await rooms.send(room, formatForXmpp(name, slackMessage.text as string));
+      const sender = await findSender(client, slackMessage.user as string);
+      await puppets.speak(room, sender, decodeSlackEntities(slackMessage.text as string));
     } catch (error) {
       logger.error(error);
     }

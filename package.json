@@ -29,13 +29,14 @@
   },
   "dependencies": {
     "@slack/bolt": "^5.1.0",
-    "@xmpp/client": "^0.14.0",
+    "@xmpp/component": "^0.14.0",
     "dotenv": "~18.0.9"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.4",
     "@slack/cli-hooks": "^2.0.0",
     "@types/xmpp__client": "^0.14.1",
+    "@types/xmpp__component": "^0.14.0",
     "@types/xmpp__xml": "^0.14.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"

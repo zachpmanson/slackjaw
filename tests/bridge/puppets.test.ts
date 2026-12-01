@@ -1,0 +1,106 @@
+import assert from 'node:assert';
+import { describe, it } from 'node:test';
+import { type PuppetRooms, Puppets, puppetLocalpart, puppetNick } from '../../bridge/puppets.js';
+import type { JoinOutcome } from '../../bridge/xmpp-rooms.js';
+
+const DOMAIN = 'user.slack.example.org';
+const ROOM = 'general@muc.slack.example.org';
+const silent = { info: () => {}, warn: () => {}, error: () => {} };
+
+class FakeRooms implements PuppetRooms {
+  readonly calls: string[] = [];
+  readonly present = new Set<string>();
+  refuse = false;
+
+  isPresent(room: string, jid: string) {
+    return this.present.has(`${room} ${jid}`);
+  }
+
+  async grant(room: string, jid: string, affiliation: string) {
+    this.calls.push(`grant ${affiliation} ${jid}`);
+  }
+
+  async joinAs(room: string, jid: string, nick: string): Promise<JoinOutcome> {
+    this.calls.push(`join ${jid} as ${nick}`);
+    await Promise.resolve();
+    if (this.refuse) {
+      return 'refused';
+    }
+    this.present.add(`${room} ${jid}`);
+    return 'joined';
+  }
+
+  async send(room: string, from: string, body: string) {
+    this.calls.push(`send ${from}: ${body}`);
+  }
+}
+
+describe('puppet names', () => {
+  it('uses the Slack username as the address', () => {
+    assert.equal(puppetLocalpart({ userId: 'U1', username: 'zach.manson' }), 'zach.manson');
+  });
+
+  it('falls back to the user ID for usernames that are not valid addresses', () => {
+    assert.equal(puppetLocalpart({ userId: 'U0ABC', username: 'zach manson' }), 'u0abc');
+    assert.equal(puppetLocalpart({ userId: 'U0ABC' }), 'u0abc');
+  });
+
+  it('uses the display name as the nick, then the username', () => {
+    assert.equal(puppetNick({ userId: 'U1', username: 'zach', displayName: ' Zach M ' }), 'Zach M');
+    assert.equal(puppetNick({ userId: 'U1', username: 'zach', displayName: '' }), 'zach');
+  });
+});
+
+describe('Puppets', () => {
+  const zach = { userId: 'U1', username: 'zach', displayName: 'Zach' };
+
+  it('makes a sender a member and joins them the first time they speak', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    await puppets.speak(ROOM, zach, 'again');
+    assert.deepEqual(rooms.calls, [
+      `grant member zach@${DOMAIN}`,
+      `join zach@${DOMAIN}/slackjaw as Zach`,
+      `send zach@${DOMAIN}/slackjaw: hi`,
+      `send zach@${DOMAIN}/slackjaw: again`,
+    ]);
+  });
+
+  it('joins once when a sender posts twice at the same time', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await Promise.all([puppets.speak(ROOM, zach, 'one'), puppets.speak(ROOM, zach, 'two')]);
+    assert.equal(rooms.calls.filter((call) => call.startsWith('join')).length, 1);
+    assert.deepEqual(
+      rooms.calls.filter((call) => call.startsWith('send')),
+      [`send zach@${DOMAIN}/slackjaw: one`, `send zach@${DOMAIN}/slackjaw: two`],
+    );
+  });
+
+  it('changes nick when the Slack display name changes', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    await puppets.speak(ROOM, { ...zach, displayName: 'Zachary' }, 'renamed');
+    assert.ok(rooms.calls.includes(`join zach@${DOMAIN}/slackjaw as Zachary`));
+    assert.equal(rooms.calls.filter((call) => call.startsWith('grant')).length, 1);
+  });
+
+  it('rejoins after the room dropped the sender', async () => {
+    const rooms = new FakeRooms();
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await puppets.speak(ROOM, zach, 'hi');
+    rooms.present.clear();
+    await puppets.speak(ROOM, zach, 'back');
+    assert.equal(rooms.calls.filter((call) => call.startsWith('join')).length, 2);
+  });
+
+  it('does not send when the room refuses the sender', async () => {
+    const rooms = new FakeRooms();
+    rooms.refuse = true;
+    const puppets = new Puppets(rooms, DOMAIN, silent);
+    await assert.rejects(puppets.speak(ROOM, zach, 'hi'), /refused/);
+    assert.ok(!rooms.calls.some((call) => call.startsWith('send')));
+  });
+});

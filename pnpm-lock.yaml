@@ -11,7 +11,7 @@ importers:
       '@slack/bolt':
         specifier: ^5.1.0
         version: 5.1.0(@types/express@5.0.0)(undici@7.30.1)
-      '@xmpp/client':
+      '@xmpp/component':
         specifier: ^0.14.0
         version: 0.14.0
       dotenv:
@@ -27,6 +27,9 @@ importers:
       '@types/xmpp__client':
         specifier: ^0.14.1
         version: 0.14.1
+      '@types/xmpp__component':
+        specifier: ^0.14.0
+        version: 0.14.0
       '@types/xmpp__xml':
         specifier: ^0.14.0
         version: 0.14.0
@@ -378,6 +381,15 @@ packages:
   '@types/xmpp__client@0.14.1':
     resolution: {integrity: sha512-DSs4KX5cR6K9aQO+o5+UmDaec/cDR2xvQPmjQcRyfqDCLFygft4nQRdvXq/OFH9YKlYUv1IauJYfpIC2MjboXQ==}
 
+  '@types/xmpp__component-core@0.14.0':
+    resolution: {integrity: sha512-8Z8qlCQrVPvV4YW8FbjvycZt2y+bapzkaqGYQcIDWoPtF7T3C9J7tnoS6vo8qCdkV92/RxGjSdTk0f65USwjfg==}
+
+  '@types/xmpp__component@0.14.0':
+    resolution: {integrity: sha512-NRDtPVl76k/O2R59r165vpXlUPvZAFnDhdh3DV/mxPD9OHIPBwCFE9b4ktsjSJ/PcL+46m4hKHwhfxVL8Uytnw==}
+
+  '@types/xmpp__connection-tcp@0.14.0':
+    resolution: {integrity: sha512-qyXQBRBC1YblUpEaYJWL1Zi1WbXbt9gOB47E2X5PGFm+qepLB+yLsZfEZm8h0e1CkRdkNbNKn8VbDoKnLtjiNg==}
+
   '@types/xmpp__connection@0.14.0':
     resolution: {integrity: sha512-AsBgtm/oeue3aMMw0dMnL9+7wfdecRKBYYPoBDFtKHkVLgTl2h7Heb1OhQgp9MOjMez2VtwvSw1/cKp2fP5Ljw==}
 
@@ -537,16 +549,12 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@xmpp/base64@0.14.0':
-    resolution: {integrity: sha512-tz2LuzLMtjGSVVeuXDnDw19H+uOrqhrRFcQKJ3THV0HVjerDewT8WKXdrtBVSQ7n4Ue0k+awYcIE7qDD9rwMMQ==}
+  '@xmpp/component-core@0.14.0':
+    resolution: {integrity: sha512-rzrnLUxDu9vTxgWH0b8R8Mou67x5fZWy/0K6jWlB09jaltx4ovvewI+Mfis9LueMO9naNzjbq0PuxWII/HmccA==}
     engines: {node: '>= 20.10'}
 
-  '@xmpp/client-core@0.14.0':
-    resolution: {integrity: sha512-fW0C6vn4y8Jp1g8uBmCETuOmEDXpjFc/mfY8P0J88nhK2AdPOB5m0ntz0yyAXcPd16smnHVckiOsk9qBjF9dDA==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/client@0.14.0':
-    resolution: {integrity: sha512-Y6k77iifYOGuWncOLRr6dVmbsQvcsIFjYI9pXhkSzQDDNnd3hVJGgo/Xx+W/0/o1+kg/tPm/NwX5Yq77NTd9xA==}
+  '@xmpp/component@0.14.0':
+    resolution: {integrity: sha512-+o9FDP/eOn71NreR3wI+2jxm+csYM0eVX+WtvKy94SrPSmX59cDPpVe2IABIfAInx7bTggz6k/qgrUHuiMZzMQ==}
     engines: {node: '>= 20.10'}
 
   '@xmpp/connection-tcp@0.14.0':
@@ -583,66 +591,6 @@ packages:
 
   '@xmpp/reconnect@0.14.0':
     resolution: {integrity: sha512-XaaT3KrFLf1ZfYZCIx11zauT8bIVXRz9FMaGj4mofq1tC8SiKvIIqJXSgrouhkibb9vPeM9XSiGkH47B/1hc6g==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/resolve@0.14.0':
-    resolution: {integrity: sha512-S4Rhupb2zS4EtT4EFUJLPl2pPSFPfrjp/1bxPil+zBt9sNcbrvIwSNaYeQAAfLD/yYb8/DhaxC/blvdHyM1Xzw==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/resource-binding@0.14.0':
-    resolution: {integrity: sha512-b8EyHUOpkAS25b6cpOQ8fv7cCLfOpJq4dkgs6Td0MdODMmcfWEh38siZKaP0OoNmYWZCxBSANdsBmeidozJxqA==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/sasl-anonymous@0.14.0':
-    resolution: {integrity: sha512-lZ8jaYuKBpfQ2T5Bv+7yxII9OduV1a+mlNkKtG94WchrVzR8fU6VpbTrez88KajA42ngcVCtiO3i6tPepYyK8Q==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/sasl-ht-sha-256-none@0.14.0':
-    resolution: {integrity: sha512-LmMSzX35bI/V2lV26k/hYPm8Pn7InsBEX72b86+ugIBQpzD8/jmB1F/Mfm5vrbWkMLl2KWe61gE+L/p0mvLZdA==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/sasl-plain@0.14.0':
-    resolution: {integrity: sha512-TGQX6gsCi6LP2lPNkkd+HoZ1ynCesRMQrtJrWbDAa6oMyCwie9xuBcG/5lDJ5fn03G7xxRh1YSQp+x8yFK+q4w==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/sasl-scram-sha-1@0.14.0':
-    resolution: {integrity: sha512-0ZrsMDx9Haou2yTCzDCwvMsYPvHCxF2bkpyBuiPoYAOWRsIQH1TssZK3d88N7wSvvojter905DNwLPizdaF3og==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/sasl2@0.14.0':
-    resolution: {integrity: sha512-OcDIDr9xwiOO58yqr6hj0eh9CfKOvwBbNDNhC0wByA07cwOsoojLb1dv3WR7pKk1cETv6wHWQ1o/leRoDB/Yzg==}
-    engines: {node: '>= 14'}
-
-  '@xmpp/sasl@0.14.0':
-    resolution: {integrity: sha512-C6mWvtRhJCCjv0Q6uuc3FUuDdgUhnX7lCF9afmNT5umy1XB0l1iRmBJYTriSHNBwgErM3i3mydafeRjpuQfP5Q==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/starttls@0.14.0':
-    resolution: {integrity: sha512-n21Oy5pyD6Cipo96SAVI1ASx/5qo/z3W7J1TWZSG3/gGgrTaCB+VSV0xI+FqRexVJysg3lw3cBidYQL+Lp/pHw==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/stream-features@0.14.0':
-    resolution: {integrity: sha512-XoogP53qv1lzq/TNnzydT0KmmDKsJ7vpbV1c33fcuBDY0LCmPWA2U5th+Atn3JjEMlyznpVDFco9BF1NgFTHzg==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/stream-management@0.14.0':
-    resolution: {integrity: sha512-i7qLB8KXzLtm2TZXgtVlBprI4Vm8lykJ7Gth2TFavBTky+PQFNr2BH4lGxxvZ7/WkYbhx2jsmDT9JjI7sUCRdw==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/tcp@0.14.0':
-    resolution: {integrity: sha512-vJb5Y60ub+YClK01l+653+qpIe6vedw/82szuB4IU50eTDTL8voer6eGK7AMJOJzoZzRofbLh8Ow5txAyZ8vXw==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/time@0.14.0':
-    resolution: {integrity: sha512-KlOLwZXXYrRiIZ+Lg0Rg+iDxIBLfCgVQOkIaYG2nieLVtbrHItI5gv2eI2I6m0cPsX8LajGkCpvQTqUCNZclag==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/tls@0.14.0':
-    resolution: {integrity: sha512-nY/nHlHYgs3i2+xwt/5Ff3J4aCdZADdTOH+NwdfgqBIK9kWDJPW43nnIrbrZgmUL3YOjW5sb1lUI20bFUJACww==}
-    engines: {node: '>= 20.10'}
-
-  '@xmpp/websocket@0.14.0':
-    resolution: {integrity: sha512-mRjpRHtOujrPIT7I/X2xvn8w6X/7J8gGPfGIKNGLJHBQu1OlT5noUd++mslCAcGdCOf5TGwtJvE7a8CPtSnTFg==}
     engines: {node: '>= 20.10'}
 
   '@xmpp/xml@0.14.0':
@@ -951,21 +899,6 @@ packages:
 
   safer-buffer@2.1.2:
     resolution: {integrity: sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg==}
-
-  sasl-anonymous@0.1.0:
-    resolution: {integrity: sha512-x+0sdsV0Gie2EexxAUsx6ZoB+X6OCthlNBvAQncQxreEWQJByAPntj0EAgTlJc2kZicoc+yFzeR6cl8VfsQGfA==}
-    engines: {node: '>= 0.4.0'}
-
-  sasl-plain@0.1.0:
-    resolution: {integrity: sha512-X8mCSfR8y0NryTu0tuVyr4IS2jBunBgyG+3a0gEEkd0nlHGiyqJhlc4EIkzmSwaa7F8S4yo+LS6Cu5qxRkJrmg==}
-    engines: {node: '>= 0.4.0'}
-
-  sasl-scram-sha-1@1.4.0:
-    resolution: {integrity: sha512-kdP8uAFkak8flnmKTldWnQ98IuC15ASdKxNHWwbqexRj7szHs7y+JEtigLkPoq9gnp/SAxxU4O2huL8OLqSr9w==}
-
-  saslmechanisms@0.1.1:
-    resolution: {integrity: sha512-pVlvK5ysevz8MzybRnDIa2YMxn0OJ7b9lDiWhMoaKPoJ7YkAg/7YtNjUgaYzElkwHxsw8dBMhaEn7UP6zxEwPg==}
-    engines: {node: '>= 0.4.0'}
 
   semver@7.8.5:
     resolution: {integrity: sha512-Y7/KDsb8LjooZpwaqGyulO6DQlksgCncchHGk+sZIY4SBvUocMBEFH5Ur1fI4dV+Jvl0w6cjvucaIi40puRioA==}
@@ -1338,6 +1271,24 @@ snapshots:
       '@types/xmpp__stream-features': 0.14.0
       '@types/xmpp__stream-management': 0.14.0
 
+  '@types/xmpp__component-core@0.14.0':
+    dependencies:
+      '@types/xmpp__connection-tcp': 0.14.0
+      '@types/xmpp__jid': 0.14.0
+      '@types/xmpp__xml': 0.14.0
+
+  '@types/xmpp__component@0.14.0':
+    dependencies:
+      '@types/xmpp__component-core': 0.14.0
+      '@types/xmpp__iq': 0.14.0
+      '@types/xmpp__middleware': 0.14.0
+      '@types/xmpp__reconnect': 0.14.0
+
+  '@types/xmpp__connection-tcp@0.14.0':
+    dependencies:
+      '@types/xmpp__connection': 0.14.0
+      '@types/xmpp__xml': 0.14.0
+
   '@types/xmpp__connection@0.14.0':
     dependencies:
       '@types/xmpp__error': 0.14.0
@@ -1477,38 +1428,18 @@ snapshots:
   '@typescript/typescript-win32-x64@7.0.2':
     optional: true
 
-  '@xmpp/base64@0.14.0': {}
-
-  '@xmpp/client-core@0.14.0':
+  '@xmpp/component-core@0.14.0':
     dependencies:
-      '@xmpp/connection': 0.14.0
-      '@xmpp/events': 0.14.0
+      '@xmpp/connection-tcp': 0.14.0
       '@xmpp/jid': 0.14.0
-      '@xmpp/sasl': 0.14.0
       '@xmpp/xml': 0.14.0
-      saslmechanisms: 0.1.1
 
-  '@xmpp/client@0.14.0':
+  '@xmpp/component@0.14.0':
     dependencies:
-      '@xmpp/client-core': 0.14.0
+      '@xmpp/component-core': 0.14.0
       '@xmpp/iq': 0.14.0
       '@xmpp/middleware': 0.14.0
       '@xmpp/reconnect': 0.14.0
-      '@xmpp/resolve': 0.14.0
-      '@xmpp/resource-binding': 0.14.0
-      '@xmpp/sasl': 0.14.0
-      '@xmpp/sasl-anonymous': 0.14.0
-      '@xmpp/sasl-ht-sha-256-none': 0.14.0
-      '@xmpp/sasl-plain': 0.14.0
-      '@xmpp/sasl-scram-sha-1': 0.14.0
-      '@xmpp/sasl2': 0.14.0
-      '@xmpp/starttls': 0.14.0
-      '@xmpp/stream-features': 0.14.0
-      '@xmpp/stream-management': 0.14.0
-      '@xmpp/tcp': 0.14.0
-      '@xmpp/tls': 0.14.0
-      '@xmpp/websocket': 0.14.0
-      saslmechanisms: 0.1.1
 
   '@xmpp/connection-tcp@0.14.0':
     dependencies:
@@ -1549,78 +1480,6 @@ snapshots:
   '@xmpp/reconnect@0.14.0':
     dependencies:
       '@xmpp/events': 0.14.0
-
-  '@xmpp/resolve@0.14.0':
-    dependencies:
-      '@xmpp/events': 0.14.0
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/resource-binding@0.14.0':
-    dependencies:
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/sasl-anonymous@0.14.0':
-    dependencies:
-      sasl-anonymous: 0.1.0
-
-  '@xmpp/sasl-ht-sha-256-none@0.14.0': {}
-
-  '@xmpp/sasl-plain@0.14.0':
-    dependencies:
-      sasl-plain: 0.1.0
-
-  '@xmpp/sasl-scram-sha-1@0.14.0':
-    dependencies:
-      sasl-scram-sha-1: 1.4.0
-
-  '@xmpp/sasl2@0.14.0':
-    dependencies:
-      '@xmpp/base64': 0.14.0
-      '@xmpp/error': 0.14.0
-      '@xmpp/events': 0.14.0
-      '@xmpp/jid': 0.14.0
-      '@xmpp/sasl': 0.14.0
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/sasl@0.14.0':
-    dependencies:
-      '@xmpp/base64': 0.14.0
-      '@xmpp/error': 0.14.0
-      '@xmpp/events': 0.14.0
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/starttls@0.14.0':
-    dependencies:
-      '@xmpp/events': 0.14.0
-      '@xmpp/tls': 0.14.0
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/stream-features@0.14.0': {}
-
-  '@xmpp/stream-management@0.14.0':
-    dependencies:
-      '@xmpp/error': 0.14.0
-      '@xmpp/events': 0.14.0
-      '@xmpp/time': 0.14.0
-      '@xmpp/xml': 0.14.0
-
-  '@xmpp/tcp@0.14.0':
-    dependencies:
-      '@xmpp/connection-tcp': 0.14.0
-
-  '@xmpp/time@0.14.0': {}
-
-  '@xmpp/tls@0.14.0':
-    dependencies:
-      '@xmpp/connection': 0.14.0
-      '@xmpp/connection-tcp': 0.14.0
-      '@xmpp/events': 0.14.0
-
-  '@xmpp/websocket@0.14.0':
-    dependencies:
-      '@xmpp/connection': 0.14.0
-      '@xmpp/events': 0.14.0
-      '@xmpp/xml': 0.14.0
 
   '@xmpp/xml@0.14.0':
     dependencies:
@@ -1962,14 +1821,6 @@ snapshots:
   safe-buffer@5.2.1: {}
 
   safer-buffer@2.1.2: {}
-
-  sasl-anonymous@0.1.0: {}
-
-  sasl-plain@0.1.0: {}
-
-  sasl-scram-sha-1@1.4.0: {}
-
-  saslmechanisms@0.1.1: {}
 
   semver@7.8.5: {}
 

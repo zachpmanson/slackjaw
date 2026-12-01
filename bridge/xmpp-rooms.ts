@@ -1,7 +1,9 @@
 import type { Logger } from '@slack/bolt';
-import { client } from '@xmpp/client';
+import { component } from '@xmpp/component';
 import type { XmppConfig } from './config.js';
 import {
+  type Affiliation,
+  affiliationChange,
   bareJid,
   configFormRequest,
   configFormSubmit,
@@ -12,7 +14,6 @@ import {
   joinPresence,
   leavePresence,
   missingConfigFields,
-  ownerAffiliation,
   readJoinPresence,
 } from './muc-stanzas.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
@@ -21,11 +22,14 @@ export type JoinOutcome = 'joined' | 'created' | 'refused';
 
 export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
+  joinAs: (room: string, jid: string, nick: string) => Promise<JoinOutcome>;
+  isPresent: (room: string, jid: string) => boolean;
   configure: (room: string, values: Record<string, string>) => Promise<void>;
+  grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
-  send: (room: string, body: string) => Promise<void>;
+  send: (room: string, from: string, body: string) => Promise<void>;
   stop: () => Promise<void>;
 };
 
@@ -37,52 +41,60 @@ export const connectXmppRooms = async (
   onRoomMessage: (message: RoomMessage) => Promise<void>,
   logger: Logger,
 ): Promise<XmppRooms> => {
-  const xmpp = client({
-    service: config.service,
-    domain: config.domain,
-    username: config.username,
-    password: config.password,
-    resource: 'slack-bridge',
-  });
-  const ownNicks = new Map<string, string>();
+  const xmpp = component({ service: config.service, domain: config.domain, password: config.password });
+  const bridgeJid = `${config.domain}/slackjaw`;
+  const occupants = new Map<string, Map<string, string>>();
   const pendingJoins = new Map<string, (result: JoinResult) => void>();
   let wasOnline = false;
 
-  const requestJoin = (room: string, nick: string) =>
+  const occupantsOf = (room: string) => {
+    let roomOccupants = occupants.get(room);
+    if (!roomOccupants) {
+      roomOccupants = new Map();
+      occupants.set(room, roomOccupants);
+    }
+    return roomOccupants;
+  };
+
+  const ownNicks = () =>
+    new Map([...occupants].map(([room, roomOccupants]) => [room, new Set(roomOccupants.values())]));
+
+  const requestJoin = (room: string, jid: string, nick: string) =>
     new Promise<JoinResult>((resolve, reject) => {
+      const key = `${room} ${jid}`;
       const timer = setTimeout(() => {
-        pendingJoins.delete(room);
-        reject(new Error(`Timed out joining XMPP room ${room}`));
+        pendingJoins.delete(key);
+        reject(new Error(`Timed out joining XMPP room ${room} as ${jid}`));
       }, JOIN_TIMEOUT_MS);
-      pendingJoins.set(room, (result) => {
+      pendingJoins.set(key, (result) => {
         clearTimeout(timer);
-        pendingJoins.delete(room);
+        pendingJoins.delete(key);
         resolve(result);
       });
-      xmpp.send(joinPresence(room, nick)).catch((error) => {
+      xmpp.send(joinPresence(jid, room, nick)).catch((error) => {
         clearTimeout(timer);
-        pendingJoins.delete(room);
+        pendingJoins.delete(key);
         reject(error);
       });
     });
 
-  const join = async (room: string): Promise<JoinOutcome> => {
-    let nick = config.nick;
+  const joinAs = async (room: string, jid: string, wantedNick: string): Promise<JoinOutcome> => {
+    let nick = wantedNick;
     for (let attempt = 0; attempt < NICK_ATTEMPTS; attempt++) {
-      const result = await requestJoin(room, nick);
+      const result = await requestJoin(room, jid, nick);
       if (result.kind === 'conflict') {
         nick = `${nick}_`;
         continue;
       }
       if (result.kind === 'refused') {
-        logger.warn(`XMPP room ${room} refused the bridge: ${result.condition}`);
+        logger.warn(`XMPP room ${room} refused ${jid}: ${result.condition}`);
         return 'refused';
       }
-      ownNicks.set(room, result.nick);
-      logger.info(`Joined XMPP room ${room} as ${result.nick}`);
+      occupantsOf(room).set(jid, result.nick);
+      logger.info(`Joined XMPP room ${room} as ${result.nick} (${jid})`);
       return result.kind;
     }
-    logger.warn(`XMPP room ${room} has no free nick for the bridge`);
+    logger.warn(`XMPP room ${room} has no free nick for ${jid}`);
     return 'refused';
   };
 
@@ -92,22 +104,28 @@ export const connectXmppRooms = async (
       wasOnline = true;
       return;
     }
-    const rooms = [...ownNicks.keys()];
-    ownNicks.clear();
-    for (const room of rooms) {
-      join(room).catch((error) => logger.error(`Unable to rejoin XMPP room ${room}`, error));
+    const previous = [...occupants].flatMap(([room, roomOccupants]) =>
+      [...roomOccupants].map(([jid, nick]) => ({ room, jid, nick })),
+    );
+    occupants.clear();
+    for (const { room, jid, nick } of previous) {
+      joinAs(room, jid, nick).catch((error) => logger.error(`Unable to rejoin XMPP room ${room} as ${jid}`, error));
     }
   });
   xmpp.on('stanza', async (stanza) => {
+    const to = String(stanza.attrs.to ?? '');
     if (stanza.is('presence')) {
-      const settle = pendingJoins.get(bareJid(String(stanza.attrs.from ?? '')));
+      const settle = pendingJoins.get(`${bareJid(String(stanza.attrs.from ?? ''))} ${to}`);
       const result = settle && readJoinPresence(stanza);
       if (settle && result) {
         settle(result);
       }
       return;
     }
-    const message = readRoomMessage(stanza, ownNicks);
+    if (to !== bridgeJid) {
+      return;
+    }
+    const message = readRoomMessage(stanza, ownNicks());
     if (!message) {
       return;
     }
@@ -120,10 +138,16 @@ export const connectXmppRooms = async (
 
   await xmpp.start();
 
+  const grant = async (room: string, jid: string, affiliation: Affiliation) => {
+    await xmpp.iqCaller.request(affiliationChange(bridgeJid, room, jid, affiliation));
+  };
+
   return {
-    join,
+    join: (room) => joinAs(room, bridgeJid, config.nick),
+    joinAs,
+    isPresent: (room, jid) => occupants.get(room)?.has(jid) ?? false,
     configure: async (room, values) => {
-      const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(room)));
+      const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(bridgeJid, room)));
       if (!form) {
         throw new Error(`XMPP room ${room} sent no configuration form`);
       }
@@ -131,21 +155,22 @@ export const connectXmppRooms = async (
       if (missing.length > 0) {
         logger.warn(`XMPP room ${room} has no configuration fields ${missing.join(', ')}`);
       }
-      await xmpp.iqCaller.request(configFormSubmit(room, form, values));
+      await xmpp.iqCaller.request(configFormSubmit(bridgeJid, room, form, values));
     },
-    grantOwner: async (room, jid) => {
-      await xmpp.iqCaller.request(ownerAffiliation(room, jid));
-    },
+    grant,
+    grantOwner: (room, jid) => grant(room, jid, 'owner'),
     invite: async (room, jid, reason) => {
-      await xmpp.send(directInvite(room, jid, reason));
+      await xmpp.send(directInvite(bridgeJid, room, jid, reason));
     },
     leave: async (room) => {
-      const nick = ownNicks.get(room) ?? config.nick;
-      ownNicks.delete(room);
-      await xmpp.send(leavePresence(room, nick));
+      const roomOccupants = occupants.get(room) ?? new Map([[bridgeJid, config.nick]]);
+      occupants.delete(room);
+      for (const [jid, nick] of roomOccupants) {
+        await xmpp.send(leavePresence(jid, room, nick));
+      }
     },
-    send: async (room, body) => {
-      await xmpp.send(groupchatMessage(room, body));
+    send: async (room, from, body) => {
+      await xmpp.send(groupchatMessage(from, room, body));
     },
     stop: async () => {
       await xmpp.stop();
