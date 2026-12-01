@@ -1,3 +1,4 @@
+import type { Element } from '@xmpp/xml';
 import type { BridgeLogger } from './bridges.js';
 import { type Download, downloadCapped, type Fetcher, formatBytes } from './downloads.js';
 import type { UploadedFile } from './http-upload.js';
@@ -55,20 +56,21 @@ const shareOne = async (
   file: SlackFile,
   puppets: FilePuppets,
   sharing: SlackFileSharing,
+  extra: Element[],
 ): Promise<string | undefined> => {
   if (file.size && file.size > sharing.maxBytes) {
-    return puppets.speak(room, sender, describe(file, file.size, 'too large to bridge'));
+    return puppets.speak(room, sender, describe(file, file.size, 'too large to bridge'), [], extra);
   }
   const download = await sharing.download(file);
   if (download.kind === 'too-large') {
-    return puppets.speak(room, sender, describe(file, download.size ?? file.size, 'too large to bridge'));
+    return puppets.speak(room, sender, describe(file, download.size ?? file.size, 'too large to bridge'), [], extra);
   }
   const url = await sharing.upload(puppets.jidFor(sender), {
     filename: slackFileName(file),
     contentType: file.mimetype || download.type || 'application/octet-stream',
     data: download.data,
   });
-  return puppets.shareFile(room, sender, url);
+  return puppets.shareFile(room, sender, url, extra);
 };
 
 export const shareSlackFiles = async (
@@ -78,6 +80,7 @@ export const shareSlackFiles = async (
   puppets: FilePuppets,
   sharing: SlackFileSharing,
   logger: BridgeLogger,
+  extra: Element[] = [],
 ): Promise<string | undefined> => {
   let firstStanzaId: string | undefined;
   for (const file of files) {
@@ -86,10 +89,10 @@ export const shareSlackFiles = async (
     }
     let stanzaId: string | undefined;
     try {
-      stanzaId = await shareOne(room, sender, file, puppets, sharing);
+      stanzaId = await shareOne(room, sender, file, puppets, sharing, extra);
     } catch (error) {
       logger.warn(`Unable to bridge Slack file ${file.id} to ${room}`, error);
-      stanzaId = await puppets.speak(room, sender, describe(file, file.size, 'could not be bridged'));
+      stanzaId = await puppets.speak(room, sender, describe(file, file.size, 'could not be bridged'), [], extra);
     }
     firstStanzaId ??= stanzaId;
   }

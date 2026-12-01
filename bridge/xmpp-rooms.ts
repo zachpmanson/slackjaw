@@ -41,8 +41,14 @@ export type XmppRooms = {
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
   leaveAs: (room: string, jid: string) => Promise<void>;
-  send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<string | undefined>;
-  sendFile: (room: string, from: string, url: string) => Promise<string | undefined>;
+  send: (
+    room: string,
+    from: string,
+    body: string,
+    mentions?: XmppMention[],
+    extra?: Element[],
+  ) => Promise<string | undefined>;
+  sendFile: (room: string, from: string, url: string, extra?: Element[]) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   answerDirectMessages: (handler: (stanza: Element) => Promise<void>) => void;
@@ -251,9 +257,9 @@ export const connectXmppRooms = async (
       occupants.get(room)?.delete(jid);
       await xmpp.send(leavePresence(jid, room, nick));
     },
-    send: (room, from, body, mentions = []) =>
-      sendTracked(room, from, (id) => groupchatMessage(from, room, body, mentions, id)),
-    sendFile: (room, from, url) => sendTracked(room, from, (id) => fileMessage(from, room, url, id)),
+    send: (room, from, body, mentions = [], extra = []) =>
+      sendTracked(room, from, (id) => groupchatMessage(from, room, body, mentions, id, extra)),
+    sendFile: (room, from, url, extra = []) => sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra)),
     request: (iq) => xmpp.iqCaller.request(iq),
     answerVcards: (profileOf) => {
       xmpp.iqCallee.get(VCARD, 'vCard', async (context) => {

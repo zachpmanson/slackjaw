@@ -38,6 +38,7 @@ export const groupchatMessage = (
   body: string,
   mentions: XmppMention[] = [],
   id?: string,
+  extra: Element[] = [],
 ): Element =>
   xml(
     'message',
@@ -52,6 +53,7 @@ export const groupchatMessage = (
         uri: `xmpp:${jid}`,
       }),
     ),
+    ...extra,
     ...(id ? [originId(id)] : []),
   );
 
