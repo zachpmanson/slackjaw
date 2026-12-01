@@ -36,6 +36,9 @@
 - `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
 - `bridge/address-commands.ts` and `listeners/commands/`: the configured slash commands for XMPP addresses.
 - `bridge/typed-nicks.ts`: typed `@nick` and `nick:` of people on XMPP in Slack messages.
+- `bridge/actions.ts`: `/me` actions in both directions.
+- `bridge/topics.ts`, `bridge/subjects.ts` and `listeners/topics/`: the channel topic and the room subject, and telling a subject change from the subject sent on join.
+- `bridge/join-part.ts`: the optional join and leave notices.
 - `assets/icon.png`: the Slack app icon.
 
 ## Not done yet

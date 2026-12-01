@@ -200,3 +200,22 @@ describe('readBridgeConfig', () => {
     );
   });
 });
+
+describe('readBridgeConfig join and leave notices', () => {
+  it('leaves them off by default', () => {
+    assert.equal(readBridgeConfig(BASE).joinPart, undefined);
+    assert.equal(readBridgeConfig({ ...BASE, SLACKJAW_SHOW_JOIN_PART: 'off' }).joinPart, undefined);
+  });
+
+  it('turns them on with a delay of 30 seconds by default', () => {
+    assert.deepEqual(readBridgeConfig({ ...BASE, SLACKJAW_SHOW_JOIN_PART: 'true' }).joinPart, { delayMs: 30_000 });
+    assert.deepEqual(
+      readBridgeConfig({ ...BASE, SLACKJAW_SHOW_JOIN_PART: '1', SLACKJAW_JOIN_PART_DELAY: '5' }).joinPart,
+      { delayMs: 5_000 },
+    );
+  });
+
+  it('refuses a setting that is neither on nor off', () => {
+    assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_SHOW_JOIN_PART: 'sometimes' }), /SLACKJAW_SHOW_JOIN_PART/);
+  });
+});

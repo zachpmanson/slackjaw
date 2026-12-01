@@ -361,6 +361,22 @@ describe('reconcile', () => {
     assert.equal(bridges.status('C1'), 'left');
   });
 
+  it('hands each bridged channel, with its topic, to the next step', async () => {
+    const { bridges } = setUp();
+    const slack = new FakeSlack(
+      [],
+      new Map([
+        ['G1', { name: 'secret', isPrivate: true }],
+        ['C2', { name: 'old', isArchived: true }],
+      ]),
+    );
+    const bridged: string[] = [];
+    await reconcile(bridges, slack, silent, async (channel) => {
+      bridged.push(channel.id);
+    });
+    assert.deepEqual(bridged, ['G1']);
+  });
+
   it('catches up on archives and removals that happened while it was down', async () => {
     const state = emptyState();
     state.bridges.C1 = { room: `general@${MUC}`, channelName: 'general', managed: true, status: 'active' };

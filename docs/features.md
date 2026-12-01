@@ -127,6 +127,13 @@ Slack cuts a message's text after 40,000 characters without telling the sender, 
 
 Slack to XMPP needs no splitting: a Slack message is at most 40,000 characters, and ejabberd's limit on stanza size applies to what clients send, not to what the bridge's component connection sends.
 
+## Actions (`/me`)
+
+- Slack to XMPP: Slack's `/me waves` (a `me_message`) reaches the room from the sender's puppet as `/me waves`, the XMPP convention for actions ([XEP-0245](https://xmpp.org/extensions/xep-0245.html)). Mentions and formatting are converted as in any message.
+- XMPP to Slack: a body that starts with `/me ` is posted under the sender's nick as `_waves_`, in italics, without the `/me`. Slack's own `chat.meMessage` can't post under another name, so it isn't used.
+- A thread reply's quote comes before the `/me` in XMPP, so a client that doesn't hide the quote shows it as a plain message.
+- Direct messages don't convert `/me`.
+
 ## Other bots
 
 Posts by other Slack apps, incoming webhooks and workflows are relayed like a person's.
@@ -235,6 +242,25 @@ A room is only made public when Slack explicitly reports the channel as public (
 - `XMPP_ROOM` is left as it is.
 
 The bridges are saved in a JSON state file, keyed by Slack channel ID. If the file can't be read, the bridge stops instead of starting over, because starting over would create a second room for every channel.
+
+## Topics and room subjects
+
+The Slack channel topic and the room subject follow each other.
+
+- Slack to XMPP: when someone changes the topic, the bridge sets the room subject to it, with mentions and channel links as names. A channel with no topic uses its purpose. Purpose changes only matter while there is no topic.
+- XMPP to Slack: when an occupant other than the bridge and its puppets changes the subject, the bridge sets the Slack topic to it (`conversations.setTopic`), on one line and cut to Slack's 250 characters.
+- The subject a room sends to everyone who joins is not a change, and neither are the bridge's own subject changes or Slack's message about the topic the bridge set, so nothing loops.
+- When a bridge is made or resumed, and at every startup, the bridge compares the two. If they differ, the Slack topic (or purpose) wins, except that a channel with neither takes the room's subject instead of clearing it. Changes made on either side while the bridge was down are caught this way; when both sides changed, Slack's wins.
+- The bridge only sets the subject of rooms it created. In `XMPP_ROOM` it only copies the subject to the channel.
+
+## Join and leave notices
+
+With `SLACKJAW_SHOW_JOIN_PART=on`, the bridge posts a small context line such as `alice joined the room` in the channel when someone joins or leaves its room on XMPP. It is off by default, because it is noisy in busy rooms.
+
+- Only people on XMPP count. The bridge and the puppets of Slack people are skipped, as are nick changes, status changes, and the people already in the room when the bridge joins it, including after a reconnect.
+- Notices wait `SLACKJAW_JOIN_PART_DELAY` seconds (default 30). Everyone who joined or left a room in that time goes in one notice, as in `alice and bob joined and carol left the room`, and someone who leaves and comes back in that time (a flapping client) is not mentioned at all. A reconnect storm becomes at most one notice per room per delay.
+- Someone who left while the bridge was disconnected is not announced.
+- Slack people joining or leaving a channel are not announced in the room: their puppets join the room when they first speak, which XMPP clients already show.
 
 ## Message IDs
 

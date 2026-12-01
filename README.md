@@ -14,6 +14,8 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 - Long XMPP messages split into several Slack messages, keeping code blocks, links and mentions intact
 - Threads, as `<thread>` IDs and XEP-0461 replies
 - Reactions (XEP-0444)
+- `/me` actions, and the channel topic as the room subject, both ways
+- Optional notices in Slack when people join or leave a room on XMPP
 - Files and images, through XMPP HTTP File Upload
 - Direct messages between XMPP addresses and Slack people
 - Messages from other Slack bots and integrations, including Block Kit and attachments

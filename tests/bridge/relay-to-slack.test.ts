@@ -97,6 +97,25 @@ describe('relayToSlack', () => {
     assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's1', channel: 'C1', ts: '1796115999.000100' }]);
   });
 
+  it('posts a /me action in italics under the sender’s nick', async () => {
+    const { posts, recorded, relay } = setUp();
+    await relay({ room: ROOM, nick: 'ann', body: '/me waves *hard* & leaves', mentions: [], stanzaId: 's2' });
+    assert.deepEqual(posts, [{ channel: 'C1', text: '_waves *hard* &amp; leaves_', username: 'ann' }]);
+    assert.equal(recorded[0]?.stanzaId, 's2');
+  });
+
+  it('posts a bare /me as it is', async () => {
+    const { posts, relay } = setUp();
+    await relay({ room: ROOM, nick: 'ann', body: '/me', mentions: [] });
+    assert.equal(posts[0]?.text, '/me');
+  });
+
+  it('keeps the time of a caught-up action outside its italics', async () => {
+    const { posts, relay } = setUp();
+    await relay({ room: ROOM, nick: 'ann', body: '/me waves', mentions: [] }, SENT);
+    assert.equal(posts[0]?.text, `${LABEL} _waves_`);
+  });
+
   it('marks a caught-up message with when it was sent', async () => {
     const { posts, relay } = setUp();
     await relay({ room: ROOM, nick: 'ann', body: 'hi', mentions: [], stanzaId: 's1' }, SENT);

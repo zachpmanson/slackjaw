@@ -64,6 +64,11 @@ export class Bridges {
     return entry?.status === 'active' && entry.managed && entry.isPrivate === true ? entry.room : undefined;
   }
 
+  managedRoomFor(channelId: string): string | undefined {
+    const entry = this.state.bridges[channelId];
+    return entry?.status === 'active' && entry.managed ? entry.room : undefined;
+  }
+
   status(channelId: string): BridgeStatus | undefined {
     return this.state.bridges[channelId]?.status;
   }

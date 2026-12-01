@@ -9,6 +9,8 @@ type ListedChannel = {
   is_archived?: boolean;
   is_member?: boolean;
   is_private?: boolean;
+  topic?: { value?: string };
+  purpose?: { value?: string };
 };
 
 const collectChannels = async (
@@ -30,6 +32,8 @@ const collectChannels = async (
         isArchived: !!channel.is_archived,
         isMember: alwaysMember || !!channel.is_member,
         isPrivate: typeof channel.is_private === 'boolean' ? channel.is_private : listsOnlyPublic ? false : undefined,
+        ...(channel.topic?.value !== undefined ? { topic: channel.topic.value } : {}),
+        ...(channel.purpose?.value !== undefined ? { purpose: channel.purpose.value } : {}),
       });
     }
   }

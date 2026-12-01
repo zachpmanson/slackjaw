@@ -28,10 +28,11 @@ import {
   missingConfigFields,
   readJoinPresence,
 } from './muc-stanzas.js';
-import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './occupants.js';
+import { domainOf, type Occupant, type OccupantPresence, RoomOccupants, readOccupantPresence } from './occupants.js';
 import { isReactionsMessage, type RoomReactions, reactionsMessage, readRoomReactions } from './reactions.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
 import { readReflection, readStanzaId } from './stanza-ids.js';
+import { type RoomSubject, RoomSubjects, readRoomSubject, subjectMessage } from './subjects.js';
 import { decodeUtf8AcrossReads, type SocketReader } from './utf8-reads.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
@@ -44,6 +45,11 @@ export type ArchivedRoomMessage = {
 };
 
 export type ArchivePage = ArchiveFin & { messages: ArchivedRoomMessage[] };
+
+export type PresenceContext = {
+  live: boolean;
+  fromBridge: boolean;
+};
 
 export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
@@ -75,12 +81,18 @@ export type XmppRooms = {
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   answerDirectMessages: (handler: (stanza: Element) => Promise<void>) => void;
   sendStanza: (stanza: Element) => Promise<void>;
+  setSubject: (room: string, subject: string) => Promise<void>;
+  subjectOf: (room: string) => Promise<string | undefined>;
+  onSubjectChange: (handler: (change: Required<RoomSubject>) => Promise<void>) => void;
+  isBridgeNick: (room: string, nick: string) => boolean;
+  onPresence: (handler: (presence: OccupantPresence, context: PresenceContext) => void) => void;
   stop: () => Promise<void>;
 };
 
 const JOIN_TIMEOUT_MS = 15_000;
 const REFLECTION_TIMEOUT_MS = 15_000;
 const NICK_ATTEMPTS = 3;
+const SUBJECT_TIMEOUT_MS = 5_000;
 
 export const connectXmppRooms = async (
   config: XmppConfig,
@@ -101,6 +113,19 @@ export const connectXmppRooms = async (
   const reconnectListeners: ((rejoined: Promise<void>) => void)[] = [];
   let wasOnline = false;
   let onDirectMessage: ((stanza: Element) => Promise<void>) | undefined;
+  const subjects = new RoomSubjects(SUBJECT_TIMEOUT_MS);
+  const componentNicks = new Map<string, Set<string>>();
+  let onRoomSubjectChange: ((change: Required<RoomSubject>) => Promise<void>) | undefined;
+  let onOccupantPresence: ((presence: OccupantPresence, context: PresenceContext) => void) | undefined;
+
+  const componentNicksIn = (room: string) => {
+    let nicks = componentNicks.get(room);
+    if (!nicks) {
+      nicks = new Set();
+      componentNicks.set(room, nicks);
+    }
+    return nicks;
+  };
 
   const occupantsOf = (room: string) => {
     let roomOccupants = occupants.get(room);
@@ -117,6 +142,10 @@ export const connectXmppRooms = async (
   const requestJoin = (room: string, jid: string, nick: string, photoHash?: string) =>
     new Promise<JoinResult>((resolve, reject) => {
       const key = `${room} ${jid}`;
+      componentNicksIn(room).add(nick);
+      if (jid === bridgeJid) {
+        subjects.joining(room);
+      }
       const timer = setTimeout(() => {
         pendingJoins.delete(key);
         reject(new Error(`Timed out joining XMPP room ${room} as ${jid}`));
@@ -140,11 +169,17 @@ export const connectXmppRooms = async (
     let nick = wantedNick;
     for (let attempt = 0; attempt < NICK_ATTEMPTS; attempt++) {
       const result = await requestJoin(room, jid, nick, photoHashes.get(jid));
+      if ((result.kind === 'conflict' || result.kind === 'refused') && !ownNicks().get(room)?.has(nick)) {
+        componentNicks.get(room)?.delete(nick);
+      }
       if (result.kind === 'conflict') {
         nick = `${nick}_`;
         continue;
       }
       if (result.kind === 'refused') {
+        if (jid === bridgeJid) {
+          subjects.forget(room);
+        }
         logger.warn(`XMPP room ${room} refused ${jid}: ${result.condition}`);
         return 'refused';
       }
@@ -192,6 +227,12 @@ export const connectXmppRooms = async (
       if (presence && !isPuppet) {
         occupantDetails.apply(presence);
       }
+      if (presence && onOccupantPresence) {
+        onOccupantPresence(presence, {
+          live: occupants.get(presence.room)?.has(bridgeJid) ?? false,
+          fromBridge: isPuppet || (componentNicks.get(presence.room)?.has(presence.nick) ?? false),
+        });
+      }
       return;
     }
     const reflection = readReflection(stanza);
@@ -221,6 +262,20 @@ export const connectXmppRooms = async (
         }
       } catch (error) {
         logger.error('Unable to relay XMPP reactions to Slack', error);
+      }
+      return;
+    }
+    const subject = readRoomSubject(stanza);
+    if (subject) {
+      const stanzaId = readStanzaId(stanza, subject.room);
+      if (stanzaId) {
+        onUnrelayed(subject.room, stanzaId);
+      }
+      const isChange = subjects.receive(subject, (nick) => !!ownNicks().get(subject.room)?.has(nick));
+      if (isChange && onRoomSubjectChange) {
+        await onRoomSubjectChange({ room: subject.room, nick: subject.nick as string, subject: subject.subject }).catch(
+          (error) => logger.error(`Unable to relay the subject of ${subject.room} to Slack`, error),
+        );
       }
       return;
     }
@@ -316,6 +371,7 @@ export const connectXmppRooms = async (
       const roomOccupants = occupants.get(room) ?? new Map([[bridgeJid, config.nick]]);
       occupants.delete(room);
       occupantDetails.forget(room);
+      subjects.forget(room);
       for (const [jid, nick] of roomOccupants) {
         await xmpp.send(leavePresence(jid, room, nick));
       }
@@ -368,6 +424,17 @@ export const connectXmppRooms = async (
     },
     sendStanza: async (stanza) => {
       await xmpp.send(stanza);
+    },
+    setSubject: async (room, subject) => {
+      await xmpp.send(subjectMessage(bridgeJid, room, subject));
+    },
+    subjectOf: (room) => subjects.current(room),
+    onSubjectChange: (handler) => {
+      onRoomSubjectChange = handler;
+    },
+    isBridgeNick: (room, nick) => componentNicks.get(room.toLowerCase())?.has(nick) ?? false,
+    onPresence: (handler) => {
+      onOccupantPresence = handler;
     },
     stop: async () => {
       await xmpp.stop();
