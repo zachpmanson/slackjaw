@@ -1,0 +1,41 @@
+# Development
+
+## Layout
+
+- `app.ts`: loads the saved bridges, joins their rooms, starts the Bolt app, then catches up with Slack channels and missed messages.
+- `bridge/bridges.ts`: which channel goes to which room, and creating, renaming and stopping bridges.
+- `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, match room visibility, stop bridges for channels it left.
+- `bridge/visibility.ts`: the room settings for public and private channels, and Slack's conversion messages.
+- `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP component connection, room joins and room setup.
+- `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
+- `bridge/avatars.ts` and `bridge/vcard-stanzas.ts`: Slack profile pictures as XMPP avatars.
+- `bridge/state-store.ts`: the state file.
+- `bridge/message-ids.ts` and `bridge/stanza-ids.ts`: which Slack message is which room message, and the message IDs in stanzas.
+- `bridge/relay.ts`: which messages to relay, and which Slack posts are the bridge's own.
+- `bridge/message-text.ts`: readable text from Slack Block Kit blocks and attachments.
+- `bridge/mentions.ts`: mentions, broadcasts, user groups, channels and links in both directions.
+- `bridge/slack-dates.ts`: Slack dates (`<!date^…>`) in the configured time zone.
+- `bridge/user-groups.ts`: the cached list of Slack user groups.
+- `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
+- `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
+- `bridge/downloads.ts`: size-capped downloads.
+- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages, their stanzas, and who each Slack person last talked to.
+- `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
+- `bridge/threads.ts`: threads and replies in both directions.
+- `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
+- `listeners/reactions/`: Slack reaction events to XMPP, and XMPP reactions to Slack.
+- `bridge/catch-up.ts` and `bridge/positions.ts`: catching up after downtime, and the last message handled per bridge.
+- `bridge/mam-stanzas.ts` and `bridge/slack-history.ts`: reading the room archive and the Slack history.
+- `bridge/relay-to-slack.ts`: posting room messages to Slack.
+- `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
+- `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
+- `listeners/channels/index.ts`: Slack channel events.
+- `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
+- `assets/icon.png`: the Slack app icon.
+
+## Not done yet
+
+- Edits and deletes are not relayed.
+- Catching up reads replies only in threads whose root is in the history it reads, and does not catch up edits, deletes or reactions.
+- Direct messages from XMPP show the app icon, not the sender's avatar.
+- Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.
