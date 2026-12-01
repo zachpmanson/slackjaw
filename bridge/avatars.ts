@@ -84,19 +84,28 @@ export class Avatars {
 
 export type PuppetDirectory = {
   slackUserFor: (jid: string) => string | undefined;
+  slackBotFor?: (jid: string) => SlackSender | undefined;
   findSender: (userId: string) => Promise<SlackSender>;
   avatars: Pick<Avatars, 'of'>;
 };
 
-export const puppetProfile = async (
+const senderBehind = async (
   jid: string,
-  { slackUserFor, findSender, avatars }: PuppetDirectory,
-): Promise<VcardProfile | undefined> => {
+  { slackUserFor, slackBotFor, findSender }: PuppetDirectory,
+): Promise<SlackSender | undefined> => {
+  const bot = slackBotFor?.(jid);
+  if (bot) {
+    return bot;
+  }
   const userId = slackUserFor(jid);
-  if (!userId) {
+  return userId ? findSender(userId) : undefined;
+};
+
+export const puppetProfile = async (jid: string, directory: PuppetDirectory): Promise<VcardProfile | undefined> => {
+  const sender = await senderBehind(jid, directory);
+  if (!sender) {
     return undefined;
   }
-  const sender = await findSender(userId);
-  const avatar = await avatars.of(sender);
+  const avatar = await directory.avatars.of(sender);
   return { nick: puppetNick(sender), photo: avatar && { type: avatar.type, data: avatar.data } };
 };

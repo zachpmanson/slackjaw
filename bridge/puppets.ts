@@ -4,6 +4,7 @@ import type { XmppRooms } from './xmpp-rooms.js';
 
 export type SlackSender = {
   userId: string;
+  botId?: string;
   username?: string;
   displayName?: string;
   avatarUrl?: string;
@@ -20,7 +21,10 @@ export type SlackUsersInRoom = {
 
 const VALID_LOCALPART = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
-export const puppetLocalpart = ({ userId, username }: SlackSender): string => {
+export const puppetLocalpart = ({ userId, username, botId }: SlackSender): string => {
+  if (botId) {
+    return `bot-${botId.toLowerCase()}`;
+  }
   const name = username?.toLowerCase();
   return name && VALID_LOCALPART.test(name) ? name : userId.toLowerCase();
 };
@@ -34,6 +38,7 @@ export class Puppets {
   private readonly entered = new Map<string, { nick: string; photoHash?: string }>();
   private readonly queues = new Map<string, Promise<void>>();
   private readonly userIds = new Map<string, string>();
+  private readonly bots = new Map<string, SlackSender>();
   private readonly photoHashes = new Map<string, string>();
 
   constructor(
@@ -49,6 +54,10 @@ export class Puppets {
 
   nickIn(room: string, sender: SlackSender): string {
     return this.rooms.occupantsIn(room).get(this.jidFor(sender)) ?? puppetNick(sender);
+  }
+
+  slackBotFor(jid: string): SlackSender | undefined {
+    return this.bots.get(bare(jid));
   }
 
   slackUserFor(jid: string): string | undefined {
@@ -68,7 +77,11 @@ export class Puppets {
 
   speak(room: string, sender: SlackSender, body: string, mentions: XmppMention[] = []): Promise<string | undefined> {
     const jid = this.jidFor(sender);
-    this.userIds.set(bare(jid), sender.userId);
+    if (sender.botId) {
+      this.bots.set(bare(jid), sender);
+    } else {
+      this.userIds.set(bare(jid), sender.userId);
+    }
     const spoken = this.enqueue(room, jid, async () => {
       await this.enter(room, jid, puppetNick(sender));
       return this.rooms.send(room, jid, body, mentions);

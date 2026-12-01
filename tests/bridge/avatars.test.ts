@@ -98,6 +98,15 @@ describe('puppetProfile', () => {
     assert.deepEqual(profile, { nick: 'Zach', photo: undefined });
   });
 
+  it('gives the name and icon of the bot behind a bot puppet', async () => {
+    const bot = { userId: 'B0CI', botId: 'B0CI', displayName: 'CI', avatarUrl: 'https://example.org/ci.png' };
+    const profile = await puppetProfile('bot-b0ci@user.example.org', {
+      ...directory,
+      slackBotFor: (jid) => (jid.startsWith('bot-b0ci@') ? bot : undefined),
+    });
+    assert.deepEqual(profile, { nick: 'CI', photo: PNG });
+  });
+
   it('knows nothing of puppets that have not spoken', async () => {
     assert.equal(await puppetProfile('alice@user.example.org', directory), undefined);
   });

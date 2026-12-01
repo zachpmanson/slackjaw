@@ -1,15 +1,32 @@
 import type { Element } from '@xmpp/xml';
 import type { XmppMention } from './mentions.js';
+import type { SlackMessageContent } from './message-text.js';
 import { readStanzaId } from './stanza-ids.js';
 
-export type SlackMessage = {
+export type BotIcons = {
+  image_72?: string;
+  image_48?: string;
+  image_36?: string;
+  icon_url?: string;
+};
+
+export type SlackMessage = SlackMessageContent & {
   channel: string;
   ts?: string;
   thread_ts?: string;
   subtype?: string;
   bot_id?: string;
+  app_id?: string;
   user?: string;
-  text?: string;
+  username?: string;
+  icons?: BotIcons;
+  bot_profile?: { name?: string; app_id?: string; icons?: BotIcons };
+};
+
+export type OwnSlackIdentity = {
+  userId: string;
+  botId?: string;
+  appId?: string;
 };
 
 export type RoomMessage = {
@@ -20,16 +37,24 @@ export type RoomMessage = {
   stanzaId?: string;
 };
 
-const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast']);
+const RELAYED_SLACK_SUBTYPES = new Set([undefined, 'thread_broadcast', 'bot_message']);
 
-export const shouldRelaySlackMessage = (message: SlackMessage): boolean => {
-  if (message.bot_id) {
+export const isOwnSlackMessage = (message: SlackMessage, own: OwnSlackIdentity): boolean =>
+  message.user === own.userId ||
+  (!!own.botId && message.bot_id === own.botId) ||
+  (!!own.appId && (message.app_id ?? message.bot_profile?.app_id) === own.appId);
+
+export const shouldRelaySlackMessage = (message: SlackMessage, own: OwnSlackIdentity): boolean => {
+  if (isOwnSlackMessage(message, own)) {
     return false;
   }
   if (!RELAYED_SLACK_SUBTYPES.has(message.subtype)) {
     return false;
   }
-  return !!message.user && !!message.text;
+  if (!message.user && !message.bot_id) {
+    return false;
+  }
+  return !!message.text || !!message.blocks?.length || !!message.attachments?.length;
 };
 
 export const decodeSlackEntities = (text: string): string =>

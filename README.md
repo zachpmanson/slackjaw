@@ -1,10 +1,11 @@
 # slackjaw
 
-Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC) room, both ways. Each Slack person speaks in XMPP from their own address.
+Bridges every Slack channel the bot can see to its own XMPP multi-user chat (MUC) room, both ways. Each Slack person and each other Slack bot speaks in XMPP from their own address.
 
 - Slack to XMPP: each message from a person in a bridged channel goes to its room from `<slack username>@<XMPP_COMPONENT_DOMAIN>`, with their Slack display name as nick.
+- Slack to XMPP: each message from another app or incoming webhook goes to its room from `bot-<bot id>@<XMPP_COMPONENT_DOMAIN>`, with the bot's name as nick. See [Other bots](#other-bots).
 - XMPP to Slack: each live message in a bridged room goes to its channel, posted under the sender's nick.
-- The bridge skips its own messages on both sides, Slack edits and deletes, bot posts, and the room history that XMPP replays on join.
+- The bridge skips its own messages on both sides, Slack edits and deletes, and the room history that XMPP replays on join.
 
 Built on the [Bolt for JavaScript (TypeScript) template](https://github.com/slack-samples/bolt-ts-starter-template), Socket Mode, and [`@xmpp/component`](https://github.com/xmppjs/xmpp.js).
 
@@ -65,6 +66,32 @@ The bridge never changes the characters of a message: mostly bots read these roo
 - Text after the opening ` ``` ` of an XMPP code block (a language hint) is dropped. A code block without a closing ` ``` ` ends with the message, as in XMPP.
 
 XMPP's XHTML-IM (XEP-0071) is ignored; only the plain body is read and written.
+
+## Other bots
+
+Posts by other Slack apps, incoming webhooks and workflows are relayed like a person's.
+
+- Each bot is `bot-<bot ID, lowercased>@<domain>`, such as `bot-b0123abcd@user.chat.example.org`. The bot ID stays the same when the bot is renamed, so a bot keeps its address, and it can't clash with a Slack username.
+- Its nick is the name it posted under (a webhook's `username`), or else the bot's name. Its avatar is the icon it posted with, or else the bot's icon. Its vCard has both, once it has spoken since the bridge started.
+- A bot puppet never becomes a Slack mention: `@GitHub` from XMPP stays plain text.
+- A Slack app that also has a bot user still speaks from its bot address, not its user's, so a Slack `@mention` of that bot user points to a different address.
+
+At startup the bridge asks Slack (`auth.test`, `bots.info`) for its own user, bot and app IDs. It skips any post from that user, bot or app, so a message it posted from XMPP never comes back.
+
+Many bots post Block Kit `blocks` or legacy `attachments`, with a `text` that is empty or only a notification fallback. The bridge builds the message from them:
+
+| Slack                                                | XMPP                                                                                                                          |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `header`, `section` text and fields, `context` text  | each on its own line                                                                                                          |
+| a button with a URL (section accessory or `actions`) | `label (https://…)`. Buttons without a URL are dropped                                                                        |
+| `image` block                                        | `title (https://…image)`                                                                                                      |
+| `rich_text`                                          | its text, styles, links, mentions, lists, code blocks and quotes                                                              |
+| `divider`, inputs and other interactive blocks       | dropped                                                                                                                       |
+| attachment                                           | `pretext`, author, `title (title_link)`, `text`, then `title: value` per field; its `fallback` only when it has none of these |
+
+- When the blocks include anything besides `rich_text`, the blocks replace `text`. A person's message keeps its `text`, since its `rich_text` blocks say the same thing.
+- A `text` equal to an attachment's `fallback` is dropped. Any other `text` comes first, then each attachment.
+- The result goes through the same mention, link and formatting conversion as a person's message.
 
 ## Avatars
 
@@ -161,7 +188,8 @@ nix build      # the package, as naboo runs it
 - `bridge/avatars.ts` and `bridge/vcard-stanzas.ts`: Slack profile pictures as XMPP avatars.
 - `bridge/state-store.ts`: the state file.
 - `bridge/message-ids.ts` and `bridge/stanza-ids.ts`: which Slack message is which room message, and the message IDs in stanzas.
-- `bridge/relay.ts`: which messages to relay.
+- `bridge/relay.ts`: which messages to relay, and which Slack posts are the bridge's own.
+- `bridge/message-text.ts`: readable text from Slack Block Kit blocks and attachments.
 - `bridge/mentions.ts`: mentions, channels and links in both directions.
 - `bridge/formatting.ts` and `bridge/emoji.ts`: bold, italics, strikethrough, code, quotes and emoji in both directions.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
