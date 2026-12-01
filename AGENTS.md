@@ -4,15 +4,16 @@ This file provides guidance to coding agents when working with code in this repo
 
 ## What This Is
 
-A generic Bolt for JavaScript (TypeScript) template app used to build Slack apps.
+slackjaw is a Slack ↔ XMPP bridge written in TypeScript. It runs as an XMPP component and bridges each Slack channel its Bolt app can see to its own MUC room, with each Slack person speaking from their own XMPP address.
 
-## Slack Plugin
-
-To install the Slack plugin for your coding agent, follow [Claude Code, Codex, Cursor, and Other Coding Agents](./README.md#claude-code-codex-cursor-and-other-coding-agents) in the README.
+- [README.md](./README.md): what it does
+- [docs/setup.md](./docs/setup.md): the Slack app, the XMPP server, configuration and running it
+- [docs/features.md](./docs/features.md): how each feature behaves
+- [docs/development.md](./docs/development.md): code layout and known gaps
 
 ## Slack Skills
 
-Slack skills are pre-installed in `.agents/skills` (and `.claude/skills` for Claude Code). Use them for Slack work. If the Slack plugin is installed, prefer its `slack:` skills, such as `slack:block-kit`, which may be newer. To update the pre-installed skills, run `npx --yes skills@1 add slackapi/slack-skills-plugin#<tag> --skill '*' --agent universal --agent claude-code --copy --yes` from this folder, with `<tag>` set to the latest release from https://github.com/slackapi/slack-skills-plugin/releases.
+Slack skills are pre-installed in `.agents/skills` (and `.claude/skills` for Claude Code). Use them for Slack work. If the [Slack plugin](https://github.com/slackapi/slack-skills-plugin) is installed, prefer its `slack:` skills, such as `slack:block-kit`, which may be newer. To update the pre-installed skills, run `npx --yes skills@1 add slackapi/slack-skills-plugin#<tag> --skill '*' --agent universal --agent claude-code --copy --yes` from this folder, with `<tag>` set to the latest release from https://github.com/slackapi/slack-skills-plugin/releases.
 
 ## Before you finish
 
