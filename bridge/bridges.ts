@@ -1,6 +1,7 @@
 import type { LegacyBridge } from './config.js';
 import { roomCandidates } from './room-names.js';
 import type { BridgeEntry, BridgeState, BridgeStatus } from './state-store.js';
+import { describeVisibility, visibilityConfiguration } from './visibility.js';
 import type { XmppRooms } from './xmpp-rooms.js';
 
 export type SlackChannelRef = {
@@ -8,7 +9,14 @@ export type SlackChannelRef = {
   name: string;
 };
 
-export type RoomControl = Pick<XmppRooms, 'join' | 'configure' | 'grantOwner' | 'invite' | 'leave'>;
+export type SlackChannel = SlackChannelRef & {
+  isPrivate: boolean;
+};
+
+export type RoomControl = Pick<
+  XmppRooms,
+  'join' | 'configure' | 'grant' | 'grantOwner' | 'invite' | 'leave' | 'occupantsIn'
+>;
 
 export type BridgeLogger = {
   info: (...messages: unknown[]) => void;
@@ -22,13 +30,13 @@ export type BridgeOptions = {
   logger: BridgeLogger;
 };
 
-export const roomConfiguration = (channelName: string): Record<string, string> => ({
+export const roomConfiguration = (channelName: string, isPrivate: boolean): Record<string, string> => ({
   'muc#roomconfig_roomname': `#${channelName}`,
   'muc#roomconfig_persistentroom': '1',
-  'muc#roomconfig_publicroom': '0',
-  'muc#roomconfig_membersonly': '1',
-  mam: '1',
+  ...visibilityConfiguration(isPrivate),
 });
+
+const isPrivateOrUnknown = (entry: BridgeEntry): boolean => entry.isPrivate ?? true;
 
 export class Bridges {
   private readonly queues = new Map<string, Promise<void>>();
@@ -49,6 +57,11 @@ export class Bridges {
     return Object.entries(this.state.bridges).find(
       ([, entry]) => entry.status === 'active' && entry.room === room,
     )?.[0];
+  }
+
+  privateRoomFor(channelId: string): string | undefined {
+    const entry = this.state.bridges[channelId];
+    return entry?.status === 'active' && entry.managed && entry.isPrivate === true ? entry.room : undefined;
   }
 
   status(channelId: string): BridgeStatus | undefined {
@@ -83,8 +96,17 @@ export class Bridges {
     }
   }
 
-  ensureBridged(channel: SlackChannelRef): Promise<void> {
+  ensureBridged(channel: SlackChannel): Promise<void> {
     return this.serialize(channel.id, () => this.bridge(channel));
+  }
+
+  setVisibility(channelId: string, isPrivate: boolean): Promise<void> {
+    return this.serialize(channelId, async () => {
+      const entry = this.state.bridges[channelId];
+      if (entry) {
+        await this.applyVisibility(entry, isPrivate);
+      }
+    });
   }
 
   rename(channel: SlackChannelRef): Promise<void> {
@@ -134,17 +156,18 @@ export class Bridges {
     return Object.entries(this.state.bridges).find(([, entry]) => entry.room === room)?.[0];
   }
 
-  private async bridge(channel: SlackChannelRef): Promise<void> {
+  private async bridge(channel: SlackChannel): Promise<void> {
     const entry = this.state.bridges[channel.id];
-    if (entry?.status === 'active') {
-      return;
-    }
-    if (entry) {
+    if (entry && entry.status !== 'active') {
       entry.status = 'active';
       entry.channelName = channel.name;
+      entry.isPrivate = channel.isPrivate;
       await this.save(this.state);
       await this.enter(entry);
       this.options.logger.info(`Resumed bridging #${channel.name} (${channel.id}) <-> ${entry.room}`);
+    }
+    if (entry) {
+      await this.applyVisibility(entry, channel.isPrivate);
       return;
     }
     for (const room of roomCandidates(channel.id, channel.name, this.options.mucService)) {
@@ -153,9 +176,15 @@ export class Bridges {
       }
       const outcome = await this.rooms.join(room);
       if (outcome === 'created') {
-        this.state.bridges[channel.id] = { room, channelName: channel.name, managed: true, status: 'active' };
+        this.state.bridges[channel.id] = {
+          room,
+          channelName: channel.name,
+          managed: true,
+          status: 'active',
+          isPrivate: channel.isPrivate,
+        };
         await this.save(this.state);
-        await this.setUpRoom(room, channel.name);
+        await this.setUpRoom(room, channel.name, channel.isPrivate);
         this.options.logger.info(`Bridging #${channel.name} (${channel.id}) <-> new room ${room}`);
         return;
       }
@@ -174,12 +203,48 @@ export class Bridges {
     }
     if (outcome === 'created') {
       this.options.logger.warn(`Bridged XMPP room ${entry.room} was gone and has been created again`);
-      await this.setUpRoom(entry.room, entry.channelName);
+      await this.setUpRoom(entry.room, entry.channelName, isPrivateOrUnknown(entry));
     }
   }
 
-  private async setUpRoom(room: string, channelName: string): Promise<void> {
-    await this.rooms.configure(room, roomConfiguration(channelName));
+  private async applyVisibility(entry: BridgeEntry, isPrivate: boolean): Promise<void> {
+    if (entry.isPrivate !== isPrivate) {
+      entry.isPrivate = isPrivate;
+      await this.save(this.state);
+    }
+    if (entry.status !== 'active') {
+      return;
+    }
+    if (!entry.managed) {
+      this.options.logger.info(
+        `Left ${entry.room} as it is: the bridge does not manage XMPP_ROOM, though its channel is ${isPrivate ? 'private' : 'public'}`,
+      );
+      return;
+    }
+    if (isPrivate) {
+      await this.keepPuppetsAsMembers(entry.room);
+    }
+    if (await this.rooms.configure(entry.room, visibilityConfiguration(isPrivate))) {
+      this.options.logger.info(`Made ${entry.room} ${describeVisibility(isPrivate)} to match #${entry.channelName}`);
+    }
+  }
+
+  private async keepPuppetsAsMembers(room: string): Promise<void> {
+    for (const jid of this.rooms.occupantsIn(room).keys()) {
+      const bare = jid.split('/')[0];
+      if (!bare.includes('@')) {
+        continue;
+      }
+      try {
+        await this.rooms.grant(room, bare, 'member');
+      } catch (error) {
+        this.options.logger.warn(`Unable to keep ${bare} a member of ${room}`, error);
+      }
+    }
+  }
+
+  private async setUpRoom(room: string, channelName: string, isPrivate: boolean): Promise<void> {
+    await this.rooms.configure(room, roomConfiguration(channelName, isPrivate));
     for (const owner of this.options.roomOwners) {
       await this.rooms.grantOwner(room, owner);
       await this.rooms.invite(room, owner, `Slack #${channelName}`);

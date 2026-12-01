@@ -7,6 +7,7 @@ import {
   type Affiliation,
   affiliationChange,
   bareJid,
+  changedConfigFields,
   configFormRequest,
   configFormSubmit,
   directInvite,
@@ -32,11 +33,12 @@ export type XmppRooms = {
   occupantsIn: (room: string) => ReadonlyMap<string, string>;
   occupantAt: (room: string, nick: string) => Occupant | undefined;
   peopleIn: (room: string) => string[];
-  configure: (room: string, values: Record<string, string>) => Promise<void>;
+  configure: (room: string, values: Record<string, string>) => Promise<boolean>;
   grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
   invite: (room: string, jid: string, reason: string) => Promise<void>;
   leave: (room: string) => Promise<void>;
+  leaveAs: (room: string, jid: string) => Promise<void>;
   send: (room: string, from: string, body: string, mentions?: XmppMention[]) => Promise<string | undefined>;
   answerVcards: (profileOf: (jid: string) => Promise<VcardProfile | undefined>) => void;
   stop: () => Promise<void>;
@@ -188,7 +190,11 @@ export const connectXmppRooms = async (
       if (missing.length > 0) {
         logger.warn(`XMPP room ${room} has no configuration fields ${missing.join(', ')}`);
       }
+      if (changedConfigFields(form, values).length === 0) {
+        return false;
+      }
       await xmpp.iqCaller.request(configFormSubmit(bridgeJid, room, form, values));
+      return true;
     },
     grant,
     grantOwner: (room, jid) => grant(room, jid, 'owner'),
@@ -202,6 +208,14 @@ export const connectXmppRooms = async (
       for (const [jid, nick] of roomOccupants) {
         await xmpp.send(leavePresence(jid, room, nick));
       }
+    },
+    leaveAs: async (room, jid) => {
+      const nick = occupants.get(room)?.get(jid);
+      if (nick === undefined) {
+        return;
+      }
+      occupants.get(room)?.delete(jid);
+      await xmpp.send(leavePresence(jid, room, nick));
     },
     send: (room, from, body, mentions = []) =>
       new Promise<string | undefined>((resolve, reject) => {

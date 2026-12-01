@@ -120,10 +120,26 @@ Each bridge is one room, named after the channel when the bridge was made: `#gen
 
 - If that room already exists and the bridge did not create it, the bridge uses `general-<channel id>` instead. It never takes over a room it did not create.
 - A channel name that is not a valid room address (non-Latin, for example) uses the channel ID.
-- New rooms are persistent, archived (MAM), hidden from the room list, and members-only. Each `XMPP_ROOM_OWNERS` JID becomes an owner and gets an invite.
+- New rooms are persistent and archived (MAM), with the visibility of their channel (see [Room visibility](#room-visibility)). Each `XMPP_ROOM_OWNERS` JID becomes an owner and gets an invite.
 - A rename changes only the room title. A room address never changes.
 - Archiving, deleting or removing the bot from a channel stops its bridge. The room and its history stay. Unarchiving or inviting the bot again resumes it in the same room.
 - The bot does not rejoin a public channel someone removed it from. Invite it again to resume.
+
+## Room visibility
+
+Each room the bridge created follows its Slack channel:
+
+| Slack channel | XMPP room                                                                                                                 |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Public        | Listed in the room directory (`disco#items` of the MUC service), open to anyone on the server, archive readable by anyone |
+| Private       | Hidden, members-only, archive readable by members only                                                                    |
+
+- In both, the archive (MAM) is on and the `XMPP_ROOM_OWNERS` stay owners.
+- Members of a private room are the owners and the puppets of the Slack people who have spoken there. A person who leaves the private Slack channel leaves the room and stops being a member. They become one again when they next speak there.
+- When a channel is made private, the room becomes hidden and members-only. XMPP users who are not owners or members are removed from it, and the puppets in the room stay. When a channel is made public, the room is listed and opened, and its whole archive, including the time it was private, becomes readable by anyone, as the channel's history does in Slack.
+- The bridge learns of conversions from the message Slack posts in the channel (`channel_convert_to_private`, `channel_convert_to_public`). At startup it reads each channel's visibility again and corrects any room that does not match, so it also catches conversions missed while it was down, and rooms created before it recorded visibility. A room whose visibility is unknown is recreated as private.
+- "Anyone on the server" means any account on the XMPP server's own domains while federation is off. With federation on, a public room would be open to the whole XMPP network.
+- `XMPP_ROOM` is left as it is.
 
 The bridges are saved in a JSON state file, keyed by Slack channel ID. If the file can't be read, the bridge stops instead of starting over, because starting over would create a second room for every channel.
 
@@ -192,7 +208,8 @@ nix build      # the package, as naboo runs it
 
 - `app.ts`: loads the saved bridges, joins their rooms, starts the Bolt app, then catches up with Slack.
 - `bridge/bridges.ts`: which channel goes to which room, and creating, renaming and stopping bridges.
-- `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, stop bridges for channels it left.
+- `bridge/reconcile.ts`: the startup catch-up: join public channels, bridge every channel the bot is in, match room visibility, stop bridges for channels it left.
+- `bridge/visibility.ts`: the room settings for public and private channels, and Slack's conversion messages.
 - `bridge/xmpp-rooms.ts` and `bridge/muc-stanzas.ts`: the XMPP component connection, room joins and room setup.
 - `bridge/puppets.ts`: the XMPP address and nick of each Slack person, and joining them to rooms.
 - `bridge/avatars.ts` and `bridge/vcard-stanzas.ts`: Slack profile pictures as XMPP avatars.

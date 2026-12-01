@@ -12,7 +12,7 @@ const DATA_FORMS = 'jabber:x:data';
 const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
 export const REFERENCES = 'urn:xmpp:reference:0';
 
-export type Affiliation = 'owner' | 'member';
+export type Affiliation = 'owner' | 'member' | 'none';
 
 export type JoinResult =
   | { kind: 'joined' | 'created'; nick: string }
@@ -68,6 +68,23 @@ export const missingConfigFields = (form: Element, values: Record<string, string
   const present = new Set(submittableFields(form).map((field) => String(field.attrs.var)));
   return Object.keys(values).filter((name) => !present.has(name));
 };
+
+const BOOLEAN_SPELLINGS: Record<string, string> = { true: '1', false: '0' };
+
+const comparable = (field: Element, value: string): string =>
+  field.attrs.type === 'boolean' ? (BOOLEAN_SPELLINGS[value] ?? value) : value;
+
+export const changedConfigFields = (form: Element, values: Record<string, string>): string[] =>
+  submittableFields(form)
+    .filter((field) => {
+      const wanted = values[String(field.attrs.var)];
+      if (wanted === undefined) {
+        return false;
+      }
+      const current = field.getChildren('value').map((value) => value.text());
+      return current.length !== 1 || comparable(field, current[0]) !== comparable(field, wanted);
+    })
+    .map((field) => String(field.attrs.var));
 
 export const configFormSubmit = (
   from: string,

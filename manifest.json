@@ -35,6 +35,7 @@
         "message.channels",
         "message.groups",
         "member_joined_channel",
+        "member_left_channel",
         "channel_created",
         "channel_rename",
         "group_rename",

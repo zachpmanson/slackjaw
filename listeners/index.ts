@@ -8,7 +8,7 @@ export type ListenerContext = RelayContext & { bridges: Bridges };
 
 const registerListeners = (app: App, context: ListenerContext) => {
   messages.register(app, context);
-  channels.register(app, context.bridges, context.own.userId);
+  channels.register(app, context.bridges, context.puppets, context.own.userId);
 };
 
 export default registerListeners;

@@ -9,6 +9,7 @@ export type BridgeEntry = {
   channelName: string;
   managed: boolean;
   status: BridgeStatus;
+  isPrivate?: boolean;
 };
 
 export type BridgeState = {
@@ -27,6 +28,7 @@ const isBridgeEntry = (value: unknown): value is BridgeEntry => {
     typeof entry.room === 'string' &&
     typeof entry.channelName === 'string' &&
     typeof entry.managed === 'boolean' &&
+    (entry.isPrivate === undefined || typeof entry.isPrivate === 'boolean') &&
     BRIDGE_STATUSES.includes(entry.status as BridgeStatus)
   );
 };
