@@ -155,6 +155,8 @@ Each room the bridge created follows its Slack channel:
 | Public        | Listed in the room directory (`disco#items` of the MUC service), open to anyone on the server, archive readable by anyone |
 | Private       | Hidden, members-only, archive readable by members only                                                                    |
 
+A room is only made public when Slack explicitly reports the channel as public (`is_private: false`). If Slack leaves the field out, an existing room keeps its current visibility and a new room is created hidden and members-only.
+
 - In both, the archive (MAM) is on and the `XMPP_ROOM_OWNERS` stay owners.
 - Members of a private room are the owners and the puppets of the Slack people who have spoken there. A person who leaves the private Slack channel leaves the room and stops being a member. They become one again when they next speak there.
 - When a channel is made private, the room becomes hidden and members-only. XMPP users who are not owners or members are removed from it, and the puppets in the room stay. When a channel is made public, the room is listed and opened, and its whole archive, including the time it was private, becomes readable by anyone, as the channel's history does in Slack.

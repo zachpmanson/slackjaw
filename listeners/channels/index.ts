@@ -11,7 +11,11 @@ const bridgeCurrentChannel = async (client: SlackClient, bridges: Bridges, chann
   if (!channel?.id || !channel.name || channel.is_archived) {
     return;
   }
-  await bridges.ensureBridged({ id: channel.id, name: channel.name, isPrivate: !!channel.is_private });
+  await bridges.ensureBridged({
+    id: channel.id,
+    name: channel.name,
+    isPrivate: typeof channel.is_private === 'boolean' ? channel.is_private : undefined,
+  });
 };
 
 const logFailure = async (logger: Logger, action: string, task: () => Promise<void>) => {

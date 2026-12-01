@@ -16,6 +16,7 @@ const collectChannels = async (
   method: string,
   options: Record<string, unknown>,
   alwaysMember: boolean,
+  listsOnlyPublic: boolean,
 ): Promise<ChannelInfo[]> => {
   const channels: ChannelInfo[] = [];
   for await (const page of client.paginate(method, { ...options, limit: 200 })) {
@@ -28,7 +29,7 @@ const collectChannels = async (
         name: channel.name,
         isArchived: !!channel.is_archived,
         isMember: alwaysMember || !!channel.is_member,
-        isPrivate: !!channel.is_private,
+        isPrivate: typeof channel.is_private === 'boolean' ? channel.is_private : listsOnlyPublic ? false : undefined,
       });
     }
   }
@@ -37,13 +38,14 @@ const collectChannels = async (
 
 export const slackDirectory = (client: SlackClient): SlackDirectory => ({
   listPublicChannels: () =>
-    collectChannels(client, 'conversations.list', { types: 'public_channel', exclude_archived: true }, false),
+    collectChannels(client, 'conversations.list', { types: 'public_channel', exclude_archived: true }, false, true),
   listMemberChannels: () =>
     collectChannels(
       client,
       'users.conversations',
       { types: 'public_channel,private_channel', exclude_archived: false },
       true,
+      false,
     ),
   join: async (channelId) => {
     await client.conversations.join({ channel: channelId });

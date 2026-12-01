@@ -5,7 +5,7 @@ export type ChannelInfo = {
   name: string;
   isArchived: boolean;
   isMember: boolean;
-  isPrivate: boolean;
+  isPrivate?: boolean;
 };
 
 export type SlackDirectory = {

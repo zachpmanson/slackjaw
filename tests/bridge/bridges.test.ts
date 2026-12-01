@@ -112,6 +112,25 @@ describe('Bridges', () => {
     assert.ok(rooms.calls.includes(`owner general@${MUC} ${OWNER}`));
   });
 
+  it('creates the room of a channel whose visibility Slack did not report as private', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.ensureBridged({ id: 'C1', name: 'general' });
+    assert.equal(rooms.settings.get(`general@${MUC}`)?.['muc#roomconfig_publicroom'], '0');
+    assert.equal(rooms.settings.get(`general@${MUC}`)?.['muc#roomconfig_membersonly'], '1');
+    assert.equal(state.bridges.C1.isPrivate, undefined);
+  });
+
+  it('never opens an existing room when Slack does not report the channel visibility', async () => {
+    const { bridges, rooms, state } = setUp();
+    await bridges.ensureBridged({ id: 'G1', name: 'secret', isPrivate: true });
+    rooms.calls.length = 0;
+    await bridges.ensureBridged({ id: 'G1', name: 'secret' });
+    await bridges.deactivate('G1', 'archived');
+    await bridges.ensureBridged({ id: 'G1', name: 'secret' });
+    assert.ok(!rooms.calls.some((call) => call.includes('publicroom=1') || call.includes('membersonly=0')));
+    assert.equal(state.bridges.G1.isPrivate, true);
+  });
+
   it('opens the rooms of public channels that were bridged before visibility was recorded', async () => {
     const state = emptyState();
     state.bridges.C1 = { room: `general@${MUC}`, channelName: 'general', managed: true, status: 'active' };

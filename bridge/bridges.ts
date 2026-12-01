@@ -10,7 +10,7 @@ export type SlackChannelRef = {
 };
 
 export type SlackChannel = SlackChannelRef & {
-  isPrivate: boolean;
+  isPrivate?: boolean;
 };
 
 export type RoomControl = Pick<
@@ -161,13 +161,17 @@ export class Bridges {
     if (entry && entry.status !== 'active') {
       entry.status = 'active';
       entry.channelName = channel.name;
-      entry.isPrivate = channel.isPrivate;
+      if (channel.isPrivate !== undefined) {
+        entry.isPrivate = channel.isPrivate;
+      }
       await this.save(this.state);
       await this.enter(entry);
       this.options.logger.info(`Resumed bridging #${channel.name} (${channel.id}) <-> ${entry.room}`);
     }
     if (entry) {
-      await this.applyVisibility(entry, channel.isPrivate);
+      if (channel.isPrivate !== undefined) {
+        await this.applyVisibility(entry, channel.isPrivate);
+      }
       return;
     }
     for (const room of roomCandidates(channel.id, channel.name, this.options.mucService)) {
@@ -184,7 +188,7 @@ export class Bridges {
           isPrivate: channel.isPrivate,
         };
         await this.save(this.state);
-        await this.setUpRoom(room, channel.name, channel.isPrivate);
+        await this.setUpRoom(room, channel.name, channel.isPrivate ?? true);
         this.options.logger.info(`Bridging #${channel.name} (${channel.id}) <-> new room ${room}`);
         return;
       }
