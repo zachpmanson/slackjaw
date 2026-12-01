@@ -225,6 +225,15 @@ describe('slackThreadFor', () => {
     assert.deepEqual(known.asked, []);
   });
 
+  it('posts in the thread of the part of a split message that the thread started on', async () => {
+    const PART_TS = '1700000000.000300';
+    const known = lookup([pair('root-id', ROOT_TS)]);
+    known.messageIds.bySlack = (channel, ts) =>
+      channel === 'C1' && (ts === ROOT_TS || ts === PART_TS) ? pair('root-id', ROOT_TS) : undefined;
+    const body = { room: ROOM, body: 'yes', mentions: [] };
+    assert.equal((await slackThreadFor({ ...body, thread: PART_TS }, 'C1', known)).threadTs, PART_TS);
+  });
+
   it('asks Slack about a thread that looks like a ts it does not know', async () => {
     const known = lookup([], { [REPLY_TS]: ROOT_TS });
     const body = { room: ROOM, body: 'yes', mentions: [] };

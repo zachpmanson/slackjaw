@@ -6,6 +6,7 @@ import { type XmppMention, xmppToSlack } from './mentions.js';
 import { puppetLocalpart, type SlackSender } from './puppets.js';
 import { type FilePuppets, type SlackFile, type SlackFileSharing, shareSlackFiles } from './slack-files.js';
 import type { SlackPeople } from './slack-people.js';
+import { splitSlackText } from './split-message.js';
 import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
 import type { XmppFormat } from './xmpp-format.js';
 
@@ -28,6 +29,7 @@ export type DirectMessagesOptions = {
   fileUploads: Pick<XmppFileRelay, 'files' | 'urlHosts' | 'maxBytes' | 'fetcher'>;
   fileSharing: SlackFileSharing;
   xmppFormat?: XmppFormat;
+  messageLength?: number;
   logger: BridgeLogger;
 };
 
@@ -98,7 +100,10 @@ export class DirectMessages {
       );
       if (!sharedFile) {
         const body = message.body.trim() ? message.body : (message.oobUrl ?? '');
-        await slack.post(channel, xmppToSlack(body, message.mentions, slackUsers, undefined, xmppFormat), sender);
+        const text = xmppToSlack(body, message.mentions, slackUsers, undefined, xmppFormat);
+        for (const part of splitSlackText(text, this.options.messageLength)) {
+          await slack.post(channel, part, sender);
+        }
       }
     } catch (error) {
       logger.error(`Unable to deliver a direct message from ${sender} to Slack user ${person.userId}`, error);

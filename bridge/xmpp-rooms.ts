@@ -32,6 +32,7 @@ import { domainOf, type Occupant, RoomOccupants, readOccupantPresence } from './
 import { isReactionsMessage, type RoomReactions, reactionsMessage, readRoomReactions } from './reactions.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
 import { readReflection, readStanzaId } from './stanza-ids.js';
+import { decodeUtf8AcrossReads, type SocketReader } from './utf8-reads.js';
 import { VCARD, type VcardProfile, vcard } from './vcard-stanzas.js';
 
 export type JoinOutcome = 'joined' | 'created' | 'refused';
@@ -88,6 +89,7 @@ export const connectXmppRooms = async (
   onUnrelayed: (room: string, stanzaId: string) => void = () => {},
 ): Promise<XmppRooms> => {
   const xmpp = component({ service: config.service, domain: config.domain, password: config.password });
+  decodeUtf8AcrossReads(xmpp as unknown as SocketReader);
   const bridgeJid = `${config.domain}/slackjaw`;
   const occupants = new Map<string, Map<string, string>>();
   const pendingJoins = new Map<string, (result: JoinResult) => void>();

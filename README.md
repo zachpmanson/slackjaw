@@ -11,6 +11,7 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 - Mentions, `@here`/`@channel`, user groups, channel links and dates translated both ways
 - Typed `@nick` of people on XMPP in Slack, and optional slash commands that message XMPP addresses such as bots
 - Bold, italics, strikethrough, code, quotes and emoji translated both ways, as XMPP Message Styling or, for bots, Markdown
+- Long XMPP messages split into several Slack messages, keeping code blocks, links and mentions intact
 - Threads, as `<thread>` IDs and XEP-0461 replies
 - Reactions (XEP-0444)
 - Files and images, through XMPP HTTP File Upload

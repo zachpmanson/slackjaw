@@ -95,6 +95,17 @@ describe('readBridgeConfig', () => {
     assert.equal(readBridgeConfig({ ...BASE, SLACKJAW_XMPP_FORMAT: '' }).xmppFormat, 'styling');
   });
 
+  it('splits Slack posts at 4,000 characters unless told another length', () => {
+    assert.equal(readBridgeConfig(BASE).messageLength, 4000);
+    assert.equal(readBridgeConfig({ ...BASE, SLACKJAW_MESSAGE_LENGTH: ' 40000 ' }).messageLength, 40000);
+  });
+
+  it('refuses a message length Slack would cut short or that leaves no room for text', () => {
+    for (const length of ['40001', '99', '0', '-5', '4000.5', 'long']) {
+      assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_MESSAGE_LENGTH: length }), /SLACKJAW_MESSAGE_LENGTH/);
+    }
+  });
+
   it('refuses an unknown XMPP text format', () => {
     assert.throws(() => readBridgeConfig({ ...BASE, SLACKJAW_XMPP_FORMAT: 'html' }), /SLACKJAW_XMPP_FORMAT/);
   });
