@@ -17,7 +17,15 @@
     "bot_user": {
       "display_name": "slackjaw",
       "always_online": true
-    }
+    },
+    "slash_commands": [
+      {
+        "command": "/slackjaw",
+        "description": "Manage the XMPP bots that can read bridged channels",
+        "usage_hint": "bots [list | create | add <address> [here] | remove <address>]",
+        "should_escape": false
+      }
+    ]
   },
   "oauth_config": {
     "scopes": {
@@ -69,7 +77,7 @@
       ]
     },
     "interactivity": {
-      "is_enabled": false
+      "is_enabled": true
     },
     "org_deploy_enabled": false,
     "socket_mode_enabled": true,

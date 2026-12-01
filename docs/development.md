@@ -38,6 +38,9 @@
 - `listeners/channels/index.ts`: Slack channel events.
 - `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
 - `bridge/address-commands.ts` and `listeners/commands/`: the configured slash commands for XMPP addresses.
+- `bridge/bot-access.ts` and `bridge/bot-store.ts`: which bots may read which bridged rooms, their room memberships and invites, and `bots.json`.
+- `bridge/bot-accounts.ts`, `bridge/xmpp-admin-api.ts` and `bridge/bot-avatars.ts`: creating, resetting and deleting bot accounts through ejabberd's HTTP API, and their avatars.
+- `bridge/bot-names.ts`, `bridge/bot-commands.ts`, `bridge/bot-views.ts` and `listeners/commands/bots.ts`: `/slackjaw bots`, who may use it, and its modals.
 - `bridge/typed-nicks.ts`: typed `@nick` and `nick:` of people on XMPP in Slack messages.
 - `bridge/actions.ts`: `/me` actions in both directions.
 - `bridge/topics.ts`, `bridge/subjects.ts` and `listeners/topics/`: the channel topic and the room subject, and telling a subject change from the subject sent on join.

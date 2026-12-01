@@ -2,9 +2,12 @@ import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import { xml } from '@xmpp/component';
 import {
+  affiliationListRequest,
   changedConfigFields,
   configFormSubmit,
+  mediatedInvite,
   missingConfigFields,
+  readAffiliationList,
   readJoinPresence,
 } from '../../bridge/muc-stanzas.js';
 import { roomCandidates } from '../../bridge/room-names.js';
@@ -118,5 +121,36 @@ describe('roomCandidates', () => {
 
   it('uses the channel ID for names that are not valid room addresses', () => {
     assert.deepEqual(roomCandidates('C0ABC', 'お知らせ', 'muc.example.org'), ['c0abc@muc.example.org']);
+  });
+});
+
+describe('room affiliations', () => {
+  it('asks a room for one affiliation list', () => {
+    assert.equal(
+      affiliationListRequest('bridge.example.org/slackjaw', ROOM, 'member').toString(),
+      `<iq from="bridge.example.org/slackjaw" type="get" to="${ROOM}"><query xmlns="http://jabber.org/protocol/muc#admin"><item affiliation="member"/></query></iq>`,
+    );
+  });
+
+  it('reads the bare addresses on an affiliation list', () => {
+    const response = xml(
+      'iq',
+      { type: 'result' },
+      xml(
+        'query',
+        { xmlns: 'http://jabber.org/protocol/muc#admin' },
+        xml('item', { affiliation: 'member', jid: 'PingBot@chat.example.org/phone' }),
+        xml('item', { affiliation: 'member', jid: 'other@chat.example.org' }),
+        xml('item', { affiliation: 'member' }),
+      ),
+    );
+    assert.deepEqual(readAffiliationList(response), ['pingbot@chat.example.org', 'other@chat.example.org']);
+  });
+
+  it('invites through the room with a reason (XEP-0045 mediated invite)', () => {
+    assert.equal(
+      mediatedInvite('bridge.example.org/slackjaw', ROOM, 'pingbot@chat.example.org', 'Slack #general').toString(),
+      `<message from="bridge.example.org/slackjaw" to="${ROOM}"><x xmlns="${MUC_USER}"><invite to="pingbot@chat.example.org"><reason>Slack #general</reason></invite></x></message>`,
+    );
   });
 });

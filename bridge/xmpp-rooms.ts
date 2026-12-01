@@ -16,6 +16,7 @@ import type { XmppMention } from './mentions.js';
 import {
   type Affiliation,
   affiliationChange,
+  affiliationListRequest,
   bareJid,
   changedConfigFields,
   configFormRequest,
@@ -26,7 +27,11 @@ import {
   type JoinResult,
   joinPresence,
   leavePresence,
+  mediatedInvite,
   missingConfigFields,
+  ROOM_AFFILIATIONS,
+  type RoomAffiliation,
+  readAffiliationList,
   readJoinPresence,
 } from './muc-stanzas.js';
 import { domainOf, type Occupant, type OccupantPresence, RoomOccupants, readOccupantPresence } from './occupants.js';
@@ -65,6 +70,8 @@ export type XmppRooms = {
   grant: (room: string, jid: string, affiliation: Affiliation) => Promise<void>;
   grantOwner: (room: string, jid: string) => Promise<void>;
   invite: (room: string, jid: string, reason: string) => Promise<void>;
+  inviteThroughRoom: (room: string, jid: string, reason: string) => Promise<void>;
+  affiliationsIn: (room: string) => Promise<Map<string, RoomAffiliation>>;
   leave: (room: string) => Promise<void>;
   leaveAs: (room: string, jid: string) => Promise<void>;
   send: (
@@ -393,6 +400,19 @@ export const connectXmppRooms = async (
     grantOwner: (room, jid) => grant(room, jid, 'owner'),
     invite: async (room, jid, reason) => {
       await xmpp.send(directInvite(bridgeJid, room, jid, reason));
+    },
+    inviteThroughRoom: async (room, jid, reason) => {
+      await xmpp.send(mediatedInvite(bridgeJid, room, jid, reason));
+    },
+    affiliationsIn: async (room) => {
+      const affiliations = new Map<string, RoomAffiliation>();
+      for (const affiliation of ROOM_AFFILIATIONS) {
+        const response = await xmpp.iqCaller.request(affiliationListRequest(bridgeJid, room, affiliation));
+        for (const jid of readAffiliationList(response)) {
+          affiliations.set(jid, affiliation);
+        }
+      }
+      return affiliations;
     },
     leave: async (room) => {
       const roomOccupants = occupants.get(room) ?? new Map([[bridgeJid, config.nick]]);

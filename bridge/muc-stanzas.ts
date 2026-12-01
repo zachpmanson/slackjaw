@@ -136,3 +136,22 @@ export const readJoinPresence = (stanza: Element): JoinResult | null => {
   const nick = from.slice(from.indexOf('/') + 1);
   return { kind: codes.includes('201') ? 'created' : 'joined', nick };
 };
+
+export const ROOM_AFFILIATIONS = ['owner', 'admin', 'member', 'outcast'] as const;
+
+export type RoomAffiliation = (typeof ROOM_AFFILIATIONS)[number];
+
+export const affiliationListRequest = (from: string, room: string, affiliation: RoomAffiliation): Element =>
+  xml('iq', { from, type: 'get', to: room }, xml('query', { xmlns: MUC_ADMIN }, xml('item', { affiliation })));
+
+export const readAffiliationList = (response: Element): string[] =>
+  (response.getChild('query', MUC_ADMIN)?.getChildren('item') ?? [])
+    .map((item) => bareJid(String(item.attrs.jid ?? '')))
+    .filter((jid) => jid.length > 0);
+
+export const mediatedInvite = (from: string, room: string, jid: string, reason: string): Element =>
+  xml(
+    'message',
+    { from, to: room },
+    xml('x', { xmlns: MUC_USER }, xml('invite', { to: jid }, xml('reason', {}, reason))),
+  );
