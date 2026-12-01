@@ -266,8 +266,8 @@ With `SLACKJAW_SHOW_JOIN_PART=on`, the bridge posts a small context line such as
 
 The bridge remembers which Slack message is which room message, so that later features can say which message a reply, reaction or edit refers to on the other side. Each pair is a Slack channel and message timestamp (`ts`) and the room's message ID: the [XEP-0359](https://xmpp.org/extensions/xep-0359.html) `<stanza-id>` the room adds when it archives a message.
 
-- Slack to XMPP: the bridge sends each message with an `<origin-id>`, and reads the room's ID from the copy the room sends back to the sender.
-- XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`.
+- Slack to XMPP: the bridge sends each message with an `<origin-id>`, and reads the room's ID from the copy the room sends back to the sender. It also keeps the message's own `id` (the same as its `<origin-id>`), which corrections refer to.
+- XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`. It also keeps the message's own `id` and who sent it (see [Edits and deletes](#edits-and-deletes)).
 - A Slack message with files becomes several room messages. The pair uses the first one: the text, or the first file when there is no text.
 - A long room message split into several Slack messages (see [Long messages](#long-messages)) pairs with its first part. The later parts' `ts` are kept with it, so a reaction or thread on any part finds the room message, and a reply or reaction from XMPP goes on the first part.
 - Files sent from XMPP to Slack are not remembered yet, since a Slack file upload doesn't return the message's `ts`.
@@ -304,6 +304,29 @@ Reactions go both ways as [XEP-0444](https://xmpp.org/extensions/xep-0444.html) 
 - Reactions in room history are skipped, as are reactions to a message's own `id` instead of its room ID.
 - The bridge keeps each XMPP sender's set in memory for the last 5,000 messages reacted to. After a restart, a sender who only takes back a reaction they gave earlier leaves the bot's reaction on Slack.
 
+## Edits and deletes
+
+Edits and deletes go both ways, on messages the bridge has an ID pair for (see [Message IDs](#message-ids)). Edits and deletes of any other message stay on their side; an XMPP correction of a message the bridge never relayed is not posted as a new message.
+
+Slack to XMPP:
+
+- An edit becomes a [XEP-0308](https://xmpp.org/extensions/xep-0308.html) correction from the author's puppet. Its `<replace>` names the original message's own `id`, as XEP-0308 asks, also for every later edit. The new text goes through the same mentions, formatting and thread conversion as a new message, so a corrected thread reply keeps its `<thread>` and reply quote.
+- A Slack change that is no edit, such as a link preview or a new reply count, is skipped. Bot posts count as edited whenever their text changes.
+- A delete becomes a [XEP-0424](https://xmpp.org/extensions/xep-0424.html) retraction from the author's puppet, naming the room's `<stanza-id>`, as XEP-0424 asks for in group chats. It carries a fallback body for clients without retractions. A thread's first message deleted under its replies, which Slack keeps as "This message was deleted.", is retracted too.
+- Only the paired room message is corrected or retracted. For a Slack message with text and files, that is the text; the files stay. A message that was only files can be retracted, but not corrected.
+
+XMPP to Slack:
+
+- A correction updates the bot's Slack post with `chat.update`, through the same mentions and formatting conversion. It must come from the sender of the original: the same nick, and the same occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)) or else real JID when the room gives one. Corrections from anyone else are skipped and logged.
+- A retraction by the original sender deletes the bot's Slack post with `chat.delete`. It may name the room's `<stanza-id>` or, as older clients do, the message's own `id`.
+- A message posted as several Slack messages (see [Long messages](#long-messages)) is corrected part by part. A longer correction posts the parts it now needs after them, and a shorter one deletes the parts it no longer needs. A retraction deletes every part.
+- A moderator retraction ([XEP-0425](https://xmpp.org/extensions/xep-0425.html)), which the room sends from its own address, deletes the bot's Slack post too. Slack only lets the bot delete its own posts, so moderating a message that came from Slack leaves it on Slack.
+- Corrected file messages are skipped.
+
+Pairs saved by versions before this one have no message `id` or sender, so edits of those messages, and retractions by their XMPP senders, are skipped. Slack deletes and room moderation of them still go through.
+
+The bridge's own corrections and retractions never come back: the room sends them back from a puppet's nick, which the bridge ignores, and Slack reports the bot's own `chat.update` and `chat.delete` as the bot's, which it ignores too.
+
 ## Catching up after downtime
 
 Messages sent while the bridge was stopped or disconnected are relayed when it is back, oldest first, each once.
@@ -312,7 +335,7 @@ Messages sent while the bridge was stopped or disconnected are relayed when it i
 - Slack to XMPP: on startup and whenever Socket Mode reconnects, the bridge reads the channel's history since its last message (`conversations.history`), plus new replies in the threads it finds there (`conversations.replies`).
 - XMPP to Slack: on startup and whenever the component reconnects, once the bridge is back in its rooms, it reads each room's archive ([XEP-0313](https://xmpp.org/extensions/xep-0313.html) MAM) back to the last message it handled.
 - A message whose relay failed holds that side's position, and the next reconnect of either side catches up from there. A Slack message sent while only XMPP was down is relayed once XMPP is back.
-- Caught-up messages go through the same path as live ones (mentions, formatting, puppets, other bots, files and threads), and skip anything the bridge already relayed. Reactions in the room archive are skipped, not posted as text. Live messages wait until the catch-up for their bridge is done, so the order holds.
+- Caught-up messages go through the same path as live ones (mentions, formatting, puppets, other bots, files and threads), and skip anything the bridge already relayed. Reactions and retractions in the room archive are skipped, not posted as text. Corrections in the room archive update Slack like live ones, when the archive tells the sender apart the same way. Live messages wait until the catch-up for their bridge is done, so the order holds.
 - In XMPP, a caught-up Slack message carries a [XEP-0203](https://xmpp.org/extensions/xep-0203.html) `<delay>` with its Slack time, so clients show when it was sent.
 - In Slack, a caught-up room message starts with its time, `[today 9:05 AM]`, which Slack shows in each reader's time zone. A caught-up file upload's comment starts with its time the same way.
 - It goes back at most `SLACKJAW_CATCH_UP_HOURS` (default 24) and relays at most `SLACKJAW_CATCH_UP_MESSAGES` (default 100) per side per bridge, the newest ones, and logs a warning when it skips older ones. `SLACKJAW_CATCH_UP_MESSAGES=0` turns catching up off.

@@ -6,6 +6,7 @@ import {
   type RelayToSlackDeps,
   relayToSlack,
   type SlackPost,
+  type SlackUpdate,
   sentAtLabel,
   withSentAt,
 } from '../../bridge/relay-to-slack.js';
@@ -51,6 +52,8 @@ const setUp = (
   options: Pick<RelayToSlackDeps, 'messageLength' | 'xmppFormat'> = {},
 ) => {
   const posts: SlackPost[] = [];
+  const updates: SlackUpdate[] = [];
+  const deletes: string[] = [];
   const recorded: RelayedMessage[] = [];
   const relay = relayToSlack({
     bridges: { channelFor: (room) => (room === ROOM ? 'C1' : undefined) },
@@ -60,10 +63,18 @@ const setUp = (
       record: async (message) => {
         recorded.push(message);
       },
+      byOriginId: (room, originId) =>
+        recorded.find((message) => message.room === room && message.originId === originId),
       bySlack: () => undefined,
       byStanzaId: () => undefined,
     },
     rootInSlack: async () => undefined,
+    deleteMessage: async (channel, ts) => {
+      deletes.push(`${channel} ${ts}`);
+    },
+    updateMessage: async (update) => {
+      updates.push(update);
+    },
     postMessage: async (post) => {
       posts.push(post);
       return { ts: `1796115999.${String(posts.length * 100).padStart(6, '0')}` };
@@ -74,7 +85,7 @@ const setUp = (
     logger,
     ...options,
   });
-  return { posts, recorded, relay };
+  return { posts, updates, deletes, recorded, relay };
 };
 
 describe('withSentAt', () => {
@@ -94,7 +105,7 @@ describe('relayToSlack', () => {
     const { posts, recorded, relay } = setUp();
     await relay({ room: ROOM, nick: 'ann', body: 'hi & bye', mentions: [], stanzaId: 's1' });
     assert.deepEqual(posts, [{ channel: 'C1', text: 'hi &amp; bye', username: 'ann' }]);
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's1', channel: 'C1', ts: '1796115999.000100' }]);
+    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's1', sender: 'ann', channel: 'C1', ts: '1796115999.000100' }]);
   });
 
   it('posts a /me action in italics under the sender’s nick', async () => {
@@ -138,6 +149,56 @@ describe('relayToSlack', () => {
     assert.deepEqual(posts, []);
   });
 
+  it('updates the Slack post when its sender corrects the message', async () => {
+    const { posts, updates, recorded, relay } = setUp();
+    const original = { room: ROOM, nick: 'ann', mentions: [], originId: 'm1', occupantId: 'occ-ann' };
+    await relay({ ...original, body: 'helo', stanzaId: 's1' });
+    await relay({ ...original, body: 'hello <you>', stanzaId: 's2', originId: 'm2', replaces: 'm1' });
+    assert.equal(recorded[0]?.originId, 'm1');
+    assert.equal(posts.length, 1);
+    assert.deepEqual(updates, [{ channel: 'C1', ts: '1796115999.000100', text: 'hello &lt;you&gt;' }]);
+  });
+
+  it('keeps a corrected /me action an action in Slack', async () => {
+    const { posts, updates, relay } = setUp();
+    const original = { room: ROOM, nick: 'ann', mentions: [], originId: 'm1' };
+    await relay({ ...original, body: '/me waves', stanzaId: 's1' });
+    await relay({ ...original, body: '/me waves back', stanzaId: 's2', originId: 'm2', replaces: 'm1' });
+    assert.equal(updates[0]?.text, posts[0]?.text.replace('waves', 'waves back'));
+  });
+
+  it('skips a correction from another occupant, even under the same nick', async () => {
+    const { posts, updates, relay } = setUp();
+    await relay({
+      room: ROOM,
+      nick: 'ann',
+      body: 'mine',
+      mentions: [],
+      stanzaId: 's1',
+      originId: 'm1',
+      occupantId: 'a',
+    });
+    await relay({
+      room: ROOM,
+      nick: 'ann',
+      body: 'not yours',
+      mentions: [],
+      stanzaId: 's2',
+      occupantId: 'b',
+      replaces: 'm1',
+    });
+    await relay({ room: ROOM, nick: 'bob', body: 'nor mine', mentions: [], stanzaId: 's3', replaces: 'm1' });
+    assert.equal(posts.length, 1);
+    assert.deepEqual(updates, []);
+  });
+
+  it('skips a correction of a message it never relayed, rather than posting it as new', async () => {
+    const { posts, updates, relay } = setUp();
+    await relay({ room: ROOM, nick: 'ann', body: 'fixed', mentions: [], stanzaId: 's2', replaces: 'unknown' });
+    assert.deepEqual(posts, []);
+    assert.deepEqual(updates, []);
+  });
+
   it('posts nothing for a room without a bridge', async () => {
     const { posts, relay } = setUp();
     await relay({ room: 'other@muc.example.org', nick: 'ann', body: 'hi', mentions: [] });
@@ -167,11 +228,46 @@ describe('relayToSlack with a long message', () => {
       {
         room: ROOM,
         stanzaId: 's9',
+        sender: 'ann',
         channel: 'C1',
         ts: '1796115999.000100',
         laterPartsTs: ['1796115999.000200', '1796115999.000300'],
       },
     ]);
+  });
+
+  it('corrects a split message part by part, posting parts it now needs', async () => {
+    const { posts, updates, deletes, recorded, relay } = setUp(NO_FILES, silent, { messageLength: 100 });
+    const original = { room: ROOM, nick: 'ann', mentions: [], originId: 'm1' };
+    await relay({ ...original, body: `${'a'.repeat(60)}\n${'b'.repeat(60)}`, stanzaId: 's9' });
+    await relay({
+      ...original,
+      body: `${'A'.repeat(60)}\n${'B'.repeat(60)}\n${'C'.repeat(60)}`,
+      stanzaId: 's10',
+      originId: 'm2',
+      replaces: 'm1',
+    });
+    assert.deepEqual(
+      updates.map(({ ts, text }) => [ts, text]),
+      [
+        ['1796115999.000100', 'A'.repeat(60)],
+        ['1796115999.000200', 'B'.repeat(60)],
+      ],
+    );
+    assert.equal(posts[2]?.text, 'C'.repeat(60));
+    assert.deepEqual(deletes, []);
+    assert.deepEqual(recorded.at(-1)?.laterPartsTs, ['1796115999.000200', '1796115999.000300']);
+  });
+
+  it('deletes the parts a shorter correction no longer needs', async () => {
+    const { updates, deletes, recorded, relay } = setUp(NO_FILES, silent, { messageLength: 100 });
+    const original = { room: ROOM, nick: 'ann', mentions: [], originId: 'm1' };
+    await relay({ ...original, body: `${'a'.repeat(60)}\n${'b'.repeat(60)}`, stanzaId: 's9' });
+    await relay({ ...original, body: 'short', stanzaId: 's10', originId: 'm2', replaces: 'm1' });
+    assert.deepEqual(updates, [{ channel: 'C1', ts: '1796115999.000100', text: 'short' }]);
+    assert.deepEqual(deletes, ['C1 1796115999.000200']);
+    assert.equal(recorded.at(-1)?.laterPartsTs, undefined);
+    assert.equal(recorded.at(-1)?.originId, 'm1');
   });
 
   it('keeps every part in the thread of a reply', async () => {
@@ -180,7 +276,14 @@ describe('relayToSlack with a long message', () => {
       bridges: { channelFor: () => 'C1' },
       puppets: { slackUsersIn: () => ({ byNick: new Map(), byJid: new Map() }) },
       rooms: { occupantAt: () => undefined },
-      messageIds: { record: async () => {}, bySlack: () => undefined, byStanzaId: () => undefined },
+      messageIds: {
+        record: async () => {},
+        byOriginId: () => undefined,
+        bySlack: () => undefined,
+        byStanzaId: () => undefined,
+      },
+      updateMessage: async () => assert.fail('updated'),
+      deleteMessage: async () => assert.fail('deleted'),
       rootInSlack: async () => '1796110000.000100',
       postMessage: async (post) => {
         posts.push(post);
@@ -268,7 +371,7 @@ describe('relayToSlack with a file', () => {
     await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's2' });
     await settled(() => recorded.length > 0);
     assert.deepEqual(posts, []);
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's2', channel: 'C1', ts: '1796116000.000200' }]);
+    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's2', sender: 'ann', channel: 'C1', ts: '1796116000.000200' }]);
   });
 
   it('records nothing, and says so, when Slack never reports the post', async () => {

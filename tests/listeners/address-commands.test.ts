@@ -17,6 +17,7 @@ const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const DOMAIN = 'user.slack.example.org';
 const ROOM = 'general@muc.slack.example.org';
 const BRIDGED = 'C0BRIDGED';
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UNBRIDGED = 'C0ELSEWHERE';
 const BOT_DM = 'D0SLACKJAW';
 const SLIPPY: AddressCommand = { command: '/slippy', address: 'slippy@chat.example.org' };
@@ -195,7 +196,10 @@ describe('address commands in a bridged channel', () => {
         mentions: [{ begin: 0, end: 6, jid: 'slippy@chat.example.org' }],
       },
     ]);
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 'stanza-1', channel: BRIDGED, ts: '1700000000.000100' }]);
+    assert.deepEqual(recorded, [
+      { room: ROOM, stanzaId: 'stanza-1', originId: recorded[0]?.originId, channel: BRIDGED, ts: '1700000000.000100' },
+    ]);
+    assert.match(recorded[0]?.originId ?? '', UUID);
     assert.deepEqual(responses, []);
   });
 

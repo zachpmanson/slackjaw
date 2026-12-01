@@ -6,6 +6,7 @@ import { CatchUp } from './bridge/catch-up.js';
 import { readBridgeConfig } from './bridge/config.js';
 import { DirectMessages } from './bridge/direct-messages.js';
 import { DirectPartners } from './bridge/direct-partners.js';
+import { occupantKey } from './bridge/edits.js';
 import { HttpUpload } from './bridge/http-upload.js';
 import { JoinPartNotices } from './bridge/join-part.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
@@ -14,6 +15,7 @@ import { Puppets } from './bridge/puppets.js';
 import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
 import { relayToSlack } from './bridge/relay-to-slack.js';
+import { relayRetractionsToSlack } from './bridge/retractions-to-slack.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { downloadSlackFile } from './bridge/slack-files.js';
 import { slackHistory } from './bridge/slack-history.js';
@@ -157,6 +159,15 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         logger: app.logger,
       }),
     );
+    rooms.onRetractions(
+      relayRetractionsToSlack({
+        bridges,
+        messageIds,
+        senderOf: (room, nick, occupantId) => occupantKey(nick, occupantId, rooms.occupantAt(room, nick)?.jid),
+        deleteMessage: (channel, ts) => app.client.chat.delete({ channel, ts }),
+        logger: app.logger,
+      }),
+    );
     const relayContext: RelayContext = {
       bridges,
       puppets,
@@ -183,6 +194,8 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       messageIds,
       rootInSlack: rootInSlack(app.client),
       postMessage: (post) => app.client.chat.postMessage(post),
+      updateMessage: (update) => app.client.chat.update(update),
+      deleteMessage: (channel, ts) => app.client.chat.delete({ channel, ts }),
       files: xmppFileUploads,
       broadcastsIn: (channel) => !config.mentions.plainBroadcastChannels.has(channel),
       userGroupHandles: () => userGroups.handles(),

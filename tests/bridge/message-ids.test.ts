@@ -110,16 +110,41 @@ describe('MessageIds', () => {
     assert.equal(ids.bySlack('C1', message(2).ts), undefined);
   });
 
+  it('finds a message by the ID its sender gave it, kept apart by room', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ ...message(1), originId: 'm1', sender: 'ann occupant a' });
+    await ids.record({ ...message(2, OTHER_ROOM, 'C2'), originId: 'm1' });
+    assert.equal(ids.byOriginId(ROOM, 'm1')?.sender, 'ann occupant a');
+    assert.equal(ids.byOriginId(OTHER_ROOM, 'm1')?.channel, 'C2');
+    assert.equal(ids.byOriginId(ROOM, 'm2'), undefined);
+  });
+
+  it('forgets a message’s sender ID once its pair is replaced or capped', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave, 1);
+    await ids.record({ ...message(1), originId: 'm1' });
+    await ids.record({ ...message(2), originId: 'm2' });
+    assert.equal(ids.byOriginId(ROOM, 'm1'), undefined);
+    await ids.record({ ...message(2), stanzaId: 'again', originId: 'm3' });
+    assert.equal(ids.byOriginId(ROOM, 'm2'), undefined);
+    assert.equal(ids.byOriginId(ROOM, 'm3')?.stanzaId, 'again');
+  });
+
   it('finds recently relayed messages after a restart', async () => {
     const path = await tempFile();
     const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
     await before.record(message(1));
     await before.record({ ...message(2), threadTs: message(1).ts });
-    await before.record({ ...message(3), laterPartsTs: [message(4).ts] });
+    await before.record({ ...message(3), laterPartsTs: [message(4).ts], originId: 'm3', sender: 'ann' });
     const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    assert.equal(after.byOriginId(ROOM, 'm3')?.sender, 'ann');
     assert.equal(after.bySlack('C1', message(2).ts)?.stanzaId, message(2).stanzaId);
     assert.deepEqual(after.byStanzaId(ROOM, message(1).stanzaId), message(1));
-    assert.deepEqual(after.latestIn(ROOM), { ...message(3), laterPartsTs: [message(4).ts] });
+    assert.deepEqual(after.latestIn(ROOM), {
+      ...message(3),
+      laterPartsTs: [message(4).ts],
+      originId: 'm3',
+      sender: 'ann',
+    });
     assert.equal(after.bySlack('C1', message(4).ts)?.stanzaId, message(3).stanzaId);
   });
 });
@@ -154,5 +179,12 @@ describe('message ID file', () => {
     await assert.rejects(loadMessageIds(path), (error: Error) =>
       String((error.cause as Error).message).includes(`invalid entry for ${ROOM}`),
     );
+  });
+
+  it('refuses an entry whose sender ID is not text', async () => {
+    const path = await tempFile();
+    const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', originId: 7 };
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
+    await assert.rejects(loadMessageIds(path), /fix or delete it/);
   });
 });
