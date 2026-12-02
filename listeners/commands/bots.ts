@@ -45,12 +45,28 @@ export type BotCommandContext = {
   accounts?: BotAccounts;
   bridges: Pick<Bridges, 'roomFor'>;
   lookupUser: SlackAdminLookup;
+  listWorkspaceAdmins: () => Promise<string[]>;
   tellUser: (userId: string, text: string) => Promise<void>;
 };
 
 export const FEATURE_OFF =
   'Managing XMPP bots is turned off. Set SLACKJAW_BOT_DOMAIN and the XMPP API settings to turn it on.';
-export const NOT_ALLOWED = 'Only Slack workspace admins and owners can manage XMPP bots.';
+export const NOT_ALLOWED =
+  'Only Slack workspace admins and owners, and the people slackjaw is set up to trust, can manage XMPP bots.';
+const MAX_NAMED_MANAGERS = 10;
+
+export const notAllowedMessage = (managers: readonly string[], requester: string): string => {
+  const others = [...new Set(managers)].filter((userId) => userId !== requester);
+  if (others.length === 0) return NOT_ALLOWED;
+  const named = others.slice(0, MAX_NAMED_MANAGERS).map((userId) => `<@${userId}>`);
+  const unnamed = others.length - named.length;
+  return `${NOT_ALLOWED} Ask ${named.join(', ')}${unnamed > 0 ? `, or one of ${unnamed} more` : ''}.`;
+};
+
+const refusal = async (context: BotCommandContext, requester: string): Promise<string> => {
+  const workspaceAdmins = await context.listWorkspaceAdmins().catch(() => []);
+  return notAllowedMessage([...(context.config?.admins ?? []), ...workspaceAdmins], requester);
+};
 
 const mayManage = (context: BotCommandContext, userId: string): Promise<boolean> =>
   context.config ? mayManageBots(userId, context.config.admins, context.lookupUser) : Promise.resolve(false);
@@ -109,7 +125,7 @@ export const answerBotsCommand = (context: BotCommandContext) => async (args: Co
       return;
     }
     if (!(await mayManage(context, command.user_id))) {
-      await reply(NOT_ALLOWED);
+      await reply(await refusal(context, command.user_id));
       return;
     }
     switch (parsed.kind) {
@@ -195,7 +211,10 @@ const onButton =
     await ack();
     try {
       if (!(await mayManage(context, body.user.id))) {
-        await client.views.push({ trigger_id: body.trigger_id, view: noticeView('Not allowed', NOT_ALLOWED) });
+        await client.views.push({
+          trigger_id: body.trigger_id,
+          view: noticeView('Not allowed', await refusal(context, body.user.id)),
+        });
         return;
       }
       await act(action.value ?? '', args);
