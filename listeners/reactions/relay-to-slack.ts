@@ -9,7 +9,7 @@ type SlackClient = AllMiddlewareArgs['client'];
 export type ReactionsToSlack = {
   client: Pick<SlackClient, 'reactions'>;
   bridges: Pick<Bridges, 'channelFor'>;
-  messageIds: Pick<MessageIds, 'byStanzaId'>;
+  messageIds: Pick<MessageIds, 'byXmppId'>;
   tally: ReactionTally;
   senderOf: (room: string, nick: string) => string;
   logger: Pick<Logger, 'info' | 'warn'>;
@@ -22,7 +22,7 @@ export const relayReactionsToSlack = ({ client, bridges, messageIds, tally, send
   const inOrder = serialQueues();
   return async ({ room, nick, occupantId, messageId, reactions }: RoomReactions) => {
     const channel = bridges.channelFor(room);
-    const relayed = channel ? messageIds.byStanzaId(room, messageId) : undefined;
+    const relayed = channel ? messageIds.byXmppId(room, messageId) : undefined;
     if (!channel || !relayed || relayed.channel !== channel) {
       return;
     }
@@ -35,7 +35,7 @@ export const relayReactionsToSlack = ({ client, bridges, messageIds, tally, send
         logger.info(`Skipping the XMPP reaction ${emoji} from ${nick} in ${room}: Slack has no such emoji`);
       }
     }
-    const { add, remove } = tally.update(`${room} ${messageId}`, occupantId ?? senderOf(room, nick), names);
+    const { add, remove } = tally.update(`${channel} ${relayed.ts}`, occupantId ?? senderOf(room, nick), names);
     const target = { channel, timestamp: relayed.ts };
     const attempt = async (call: () => Promise<unknown>, expected: string, action: string) => {
       try {

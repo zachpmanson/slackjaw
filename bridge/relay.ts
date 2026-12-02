@@ -5,7 +5,7 @@ import { readOobDesc, readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
 import type { SlackFile } from './slack-files.js';
-import { readStanzaId } from './stanza-ids.js';
+import { readOriginId, readStanzaId } from './stanza-ids.js';
 import { type RoomReply, readReply, readThread } from './threads.js';
 
 export type BotIcons = {
@@ -43,6 +43,7 @@ export type RoomMessage = {
   mentions: XmppMention[];
   stanzaId?: string;
   originId?: string;
+  messageId?: string;
   occupantId?: string;
   replaces?: string;
   oobUrl?: string;
@@ -120,7 +121,8 @@ export const readRoomMessage = (
     return null;
   }
   const stanzaId = readStanzaId(stanza, room);
-  const originId = readMessageId(stanza);
+  const originId = readOriginId(stanza);
+  const messageId = readMessageId(stanza);
   const occupantId = readOccupantId(stanza);
   const replaces = readCorrectedId(stanza);
   const oobUrl = readOobUrl(stanza);
@@ -134,6 +136,7 @@ export const readRoomMessage = (
     mentions: readMentions(stanza),
     ...(stanzaId ? { stanzaId } : {}),
     ...(originId ? { originId } : {}),
+    ...(messageId && messageId !== originId ? { messageId } : {}),
     ...(occupantId ? { occupantId } : {}),
     ...(replaces ? { replaces } : {}),
     ...(oobUrl ? { oobUrl } : {}),

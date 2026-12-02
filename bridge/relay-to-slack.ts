@@ -26,7 +26,7 @@ export type RelayToSlackDeps = {
   bridges: Pick<Bridges, 'channelFor'>;
   puppets: Pick<Puppets, 'slackUsersIn'>;
   rooms: Pick<XmppRooms, 'occupantAt'>;
-  messageIds: Pick<MessageIds, 'record' | 'byOriginId'> & SlackThreadLookup['messageIds'];
+  messageIds: Pick<MessageIds, 'record' | 'byXmppId'> & SlackThreadLookup['messageIds'];
   rootInSlack: SlackThreadLookup['rootInSlack'];
   postMessage: (post: SlackPost) => Promise<{ ts?: string }>;
   updateMessage: (update: SlackUpdate) => Promise<unknown>;
@@ -71,6 +71,7 @@ const relayedWith = (original: RelayedMessage, partsTs: string[]): RelayedMessag
     room: original.room,
     stanzaId: original.stanzaId,
     ...(original.originId ? { originId: original.originId } : {}),
+    ...(original.messageId ? { messageId: original.messageId } : {}),
     ...(original.sender ? { sender: original.sender } : {}),
     ...(original.fileId ? { fileId: original.fileId } : {}),
     channel: original.channel,
@@ -99,7 +100,7 @@ const correctFileInSlack = async (
 
 const correctInSlack = async (deps: RelayToSlackDeps, message: RoomMessage, channel: string, sender: string) => {
   const { room, nick, replaces } = message;
-  const original = replaces ? deps.messageIds.byOriginId(room, replaces) : undefined;
+  const original = replaces ? deps.messageIds.byXmppId(room, replaces) : undefined;
   if (!original || original.channel !== channel || original.sender !== sender || (message.oobUrl && !original.fileId)) {
     deps.logger.info(`Skipping a correction from ${nick} in ${room}: it corrects no message they sent here`);
     return;
@@ -166,6 +167,7 @@ export const relayToSlack =
         room,
         stanzaId: relayedId,
         ...(message.originId ? { originId: message.originId } : {}),
+        ...(message.messageId ? { messageId: message.messageId } : {}),
         sender,
         ...(fileId ? { fileId } : {}),
         channel,

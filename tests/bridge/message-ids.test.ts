@@ -114,19 +114,53 @@ describe('MessageIds', () => {
     const ids = new MessageIds(emptyMessageIdState(), noSave);
     await ids.record({ ...message(1), originId: 'm1', sender: 'ann occupant a' });
     await ids.record({ ...message(2, OTHER_ROOM, 'C2'), originId: 'm1' });
-    assert.equal(ids.byOriginId(ROOM, 'm1')?.sender, 'ann occupant a');
-    assert.equal(ids.byOriginId(OTHER_ROOM, 'm1')?.channel, 'C2');
-    assert.equal(ids.byOriginId(ROOM, 'm2'), undefined);
+    assert.equal(ids.byXmppId(ROOM, 'm1')?.sender, 'ann occupant a');
+    assert.equal(ids.byXmppId(OTHER_ROOM, 'm1')?.channel, 'C2');
+    assert.equal(ids.byXmppId(ROOM, 'm2'), undefined);
   });
 
   it('forgets a message’s sender ID once its pair is replaced or capped', async () => {
     const ids = new MessageIds(emptyMessageIdState(), noSave, 1);
     await ids.record({ ...message(1), originId: 'm1' });
     await ids.record({ ...message(2), originId: 'm2' });
-    assert.equal(ids.byOriginId(ROOM, 'm1'), undefined);
+    assert.equal(ids.byXmppId(ROOM, 'm1'), undefined);
     await ids.record({ ...message(2), stanzaId: 'again', originId: 'm3' });
-    assert.equal(ids.byOriginId(ROOM, 'm2'), undefined);
-    assert.equal(ids.byOriginId(ROOM, 'm3')?.stanzaId, 'again');
+    assert.equal(ids.byXmppId(ROOM, 'm2'), undefined);
+    assert.equal(ids.byXmppId(ROOM, 'm3')?.stanzaId, 'again');
+  });
+
+  it('finds a message from XMPP by its room ID, its <origin-id> or its own id', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record({ ...message(1), originId: 'origin', messageId: 'own', sender: 'ann' });
+    for (const id of [message(1).stanzaId, 'origin', 'own']) {
+      assert.equal(ids.byXmppId(ROOM, id)?.ts, message(1).ts);
+    }
+    assert.equal(ids.byXmppId(OTHER_ROOM, 'own'), undefined);
+    assert.equal(ids.byStanzaId(ROOM, 'own'), undefined);
+  });
+
+  it('forgets both sender IDs together, and replaces a message recorded again under either', async () => {
+    const state = emptyMessageIdState();
+    const ids = new MessageIds(state, noSave, 1);
+    await ids.record({ ...message(1), originId: 'o1', messageId: 'i1' });
+    await ids.record({ ...message(2), originId: 'o2', messageId: 'i2' });
+    assert.equal(ids.byXmppId(ROOM, 'o1'), undefined);
+    assert.equal(ids.byXmppId(ROOM, 'i1'), undefined);
+    await ids.record({ ...message(3), messageId: 'i2' });
+    assert.equal(ids.byXmppId(ROOM, 'o2'), undefined);
+    assert.deepEqual(
+      state.rooms[ROOM].map(({ ts }) => ts),
+      [message(3).ts],
+    );
+  });
+
+  it('reads a file saved before messages kept their own id, finding them by the one ID it kept', async () => {
+    const path = await tempFile();
+    const entry = { stanzaId: 's1', originId: 'kept', sender: 'ann', channel: 'C1', ts: '1.1' };
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
+    const ids = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    assert.equal(ids.byXmppId(ROOM, 'kept')?.ts, '1.1');
+    assert.equal(ids.byXmppId(ROOM, 's1')?.ts, '1.1');
   });
 
   it('finds recently relayed messages after a restart', async () => {
@@ -134,15 +168,23 @@ describe('MessageIds', () => {
     const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
     await before.record(message(1));
     await before.record({ ...message(2), threadTs: message(1).ts });
-    await before.record({ ...message(3), laterPartsTs: [message(4).ts], originId: 'm3', sender: 'ann' });
+    await before.record({
+      ...message(3),
+      laterPartsTs: [message(4).ts],
+      originId: 'm3',
+      messageId: 'own3',
+      sender: 'ann',
+    });
     const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
-    assert.equal(after.byOriginId(ROOM, 'm3')?.sender, 'ann');
+    assert.equal(after.byXmppId(ROOM, 'm3')?.sender, 'ann');
+    assert.equal(after.byXmppId(ROOM, 'own3')?.sender, 'ann');
     assert.equal(after.bySlack('C1', message(2).ts)?.stanzaId, message(2).stanzaId);
     assert.deepEqual(after.byStanzaId(ROOM, message(1).stanzaId), message(1));
     assert.deepEqual(after.latestIn(ROOM), {
       ...message(3),
       laterPartsTs: [message(4).ts],
       originId: 'm3',
+      messageId: 'own3',
       sender: 'ann',
     });
     assert.equal(after.bySlack('C1', message(4).ts)?.stanzaId, message(3).stanzaId);
@@ -153,7 +195,7 @@ describe('MessageIds', () => {
     const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
     await before.record({ ...message(1), originId: 'm1', sender: 'ann', fileId: 'F1' });
     const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
-    assert.equal(after.byOriginId(ROOM, 'm1')?.fileId, 'F1');
+    assert.equal(after.byXmppId(ROOM, 'm1')?.fileId, 'F1');
   });
 });
 
@@ -192,6 +234,13 @@ describe('message ID file', () => {
   it('refuses an entry whose file ID is not text', async () => {
     const path = await tempFile();
     const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', fileId: true };
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
+    await assert.rejects(loadMessageIds(path), /fix or delete it/);
+  });
+
+  it('refuses an entry whose own id is not text', async () => {
+    const path = await tempFile();
+    const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', messageId: 7 };
     await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
     await assert.rejects(loadMessageIds(path), /fix or delete it/);
   });

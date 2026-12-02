@@ -4,7 +4,7 @@ import type { MessageIds, RelayedMessage } from './message-ids.js';
 
 export type RetractionsToSlack = {
   bridges: Pick<Bridges, 'channelFor'>;
-  messageIds: Pick<MessageIds, 'byStanzaId' | 'byOriginId'>;
+  messageIds: Pick<MessageIds, 'byStanzaId' | 'byXmppId'>;
   senderOf: (room: string, nick: string, occupantId?: string) => string;
   deleteMessage: (channel: string, ts: string) => Promise<unknown>;
   deleteFile?: (fileId: string) => Promise<unknown>;
@@ -26,9 +26,7 @@ export const relayRetractionsToSlack =
     if (!channel) {
       return;
     }
-    const relayed = moderated
-      ? messageIds.byStanzaId(room, id)
-      : (messageIds.byStanzaId(room, id) ?? messageIds.byOriginId(room, id));
+    const relayed = moderated ? messageIds.byStanzaId(room, id) : messageIds.byXmppId(room, id);
     if (!relayed || relayed.channel !== channel) {
       return;
     }

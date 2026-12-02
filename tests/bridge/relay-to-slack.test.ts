@@ -63,11 +63,11 @@ const setUp = (
       record: async (message) => {
         recorded.push(message);
       },
-      byOriginId: (room, originId) =>
-        recorded.find((message) => message.room === room && message.originId === originId),
+      byXmppId: (room, id) =>
+        recorded.find(
+          (message) => message.room === room && [message.stanzaId, message.originId, message.messageId].includes(id),
+        ),
       bySlack: () => undefined,
-      byStanzaId: (room, stanzaId) =>
-        recorded.find((message) => message.room === room && message.stanzaId === stanzaId),
     },
     rootInSlack: async () => undefined,
     deleteMessage: async (channel, ts) => {
@@ -158,6 +158,21 @@ describe('relayToSlack', () => {
     assert.equal(recorded[0]?.originId, 'm1');
     assert.equal(posts.length, 1);
     assert.deepEqual(updates, [{ channel: 'C1', ts: '1796115999.000100', text: 'hello &lt;you&gt;' }]);
+  });
+
+  it('records both IDs a room message from XMPP was sent with, and takes a correction naming either', async () => {
+    const { posts, updates, recorded, relay } = setUp();
+    const original = { room: ROOM, nick: 'ann', mentions: [], occupantId: 'occ-ann' };
+    await relay({ ...original, body: 'helo', stanzaId: 's1', originId: 'o1', messageId: 'i1' });
+    assert.equal(recorded[0]?.originId, 'o1');
+    assert.equal(recorded[0]?.messageId, 'i1');
+    await relay({ ...original, body: 'hello', stanzaId: 's2', replaces: 'o1' });
+    await relay({ ...original, body: 'hello!', stanzaId: 's3', replaces: 'i1' });
+    assert.equal(posts.length, 1);
+    assert.deepEqual(
+      updates.map(({ text }) => text),
+      ['hello', 'hello!'],
+    );
   });
 
   it('keeps a corrected /me action an action in Slack', async () => {
@@ -279,9 +294,8 @@ describe('relayToSlack with a long message', () => {
       rooms: { occupantAt: () => undefined },
       messageIds: {
         record: async () => {},
-        byOriginId: () => undefined,
+        byXmppId: () => undefined,
         bySlack: () => undefined,
-        byStanzaId: () => undefined,
       },
       updateMessage: async () => assert.fail('updated'),
       deleteMessage: async () => assert.fail('deleted'),
@@ -327,6 +341,26 @@ describe('relayToSlack with a long message', () => {
     assert.deepEqual(
       posts.map((post) => post.thread_ts),
       ['1796110000.000100', '1796110000.000100', '1796110000.000100', '1796110000.000100', undefined],
+    );
+  });
+
+  it('threads under a message from XMPP by its <origin-id> or its own id, when they differ', async () => {
+    const { posts, relay } = setUp();
+    await relay({
+      room: ROOM,
+      nick: 'bob',
+      body: 'root',
+      mentions: [],
+      stanzaId: 's1',
+      originId: 'o1',
+      messageId: 'i1',
+    });
+    await relay({ room: ROOM, nick: 'ann', body: 'by origin', mentions: [], thread: 'o1' });
+    await relay({ room: ROOM, nick: 'ann', body: 'by id', mentions: [], thread: 'i1' });
+    await relay({ room: ROOM, nick: 'ann', body: 'reply', mentions: [], reply: { id: 'o1', fallback: [] } });
+    assert.deepEqual(
+      posts.map((post) => post.thread_ts),
+      [undefined, '1796115999.000100', '1796115999.000100', '1796115999.000100'],
     );
   });
 

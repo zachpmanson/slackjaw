@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
-import type { RelayedMessage } from '../../bridge/message-ids.js';
+import { emptyMessageIdState, MessageIds, type RelayedMessage } from '../../bridge/message-ids.js';
 import { ReactionTally } from '../../bridge/reactions.js';
 import { relayReactionsToSlack } from '../../listeners/reactions/relay-to-slack.js';
 import { relayReactionToXmpp } from '../../listeners/reactions/relay-to-xmpp.js';
@@ -9,6 +9,7 @@ const ROOM = 'general@muc.example.org';
 const BOT = 'UBOT';
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 const RELAYED: RelayedMessage = { room: ROOM, stanzaId: 'room-1', channel: 'C1', ts: '1700000000.000100' };
+const FROM_XMPP: RelayedMessage = { ...RELAYED, originId: 'origin-1', messageId: 'id-1', sender: 'alice' };
 
 type SlackReaction = { name: string; users: string[] };
 
@@ -92,10 +93,12 @@ const xmppSide = (failWith?: string) => {
       return { ok: true };
     };
   const warnings: string[] = [];
+  const messageIds = new MessageIds(emptyMessageIdState(), async () => {});
+  void messageIds.record(FROM_XMPP);
   const relay = relayReactionsToSlack({
     client: { reactions: { add: reaction('add'), remove: reaction('remove') } } as never,
     bridges: { channelFor: (room) => (room === ROOM ? 'C1' : undefined) },
-    messageIds: { byStanzaId: (room, id) => (room === ROOM && id === RELAYED.stanzaId ? RELAYED : undefined) },
+    messageIds,
     tally: new ReactionTally(),
     senderOf: (_room, nick) => `${nick.toLowerCase()}@example.org`,
     logger: { info: () => {}, warn: (message: string) => warnings.push(message) },
@@ -132,6 +135,16 @@ describe('relayReactionsToSlack', () => {
     await react('Alice', ['🎉'], RELAYED.stanzaId, 'occ-1');
     await react('Alicia', [], RELAYED.stanzaId, 'occ-1');
     assert.deepEqual(calls, [`add tada on C1 ${RELAYED.ts}`, `remove tada on C1 ${RELAYED.ts}`]);
+  });
+
+  it('finds a message from XMPP by its room ID, its <origin-id> or its own id, as one message', async () => {
+    const { calls, react } = xmppSide();
+    await react('Alice', ['🎉'], FROM_XMPP.originId);
+    await react('Bob', ['🎉'], FROM_XMPP.messageId);
+    await react('Alice', [], FROM_XMPP.stanzaId);
+    assert.deepEqual(calls, [`add tada on C1 ${RELAYED.ts}`]);
+    await react('Bob', [], FROM_XMPP.originId);
+    assert.deepEqual(calls.at(-1), `remove tada on C1 ${RELAYED.ts}`);
   });
 
   it('skips emoji Slack does not know and messages it never relayed', async () => {

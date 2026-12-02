@@ -155,10 +155,8 @@ const lookup = (pairs: RelayedMessage[], slackRoots: Record<string, string> = {}
     asked,
     messageIds: {
       bySlack: (channel: string, ts: string) => pairs.find((known) => known.channel === channel && known.ts === ts),
-      byStanzaId: (room: string, stanzaId: string) =>
-        pairs.find((known) => known.room === room && known.stanzaId === stanzaId),
-      byOriginId: (room: string, originId: string) =>
-        pairs.find((known) => known.room === room && known.originId === originId),
+      byXmppId: (room: string, id: string) =>
+        pairs.find((known) => known.room === room && [known.stanzaId, known.originId, known.messageId].includes(id)),
     },
     rootInSlack: async (_channel: string, ts: string) => {
       asked.push(ts);

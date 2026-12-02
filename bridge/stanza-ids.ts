@@ -15,6 +15,11 @@ const bare = (jid: string): string => jid.split('/')[0].toLowerCase();
 
 export const originId = (id: string): Element => xml('origin-id', { xmlns: STANZA_IDS, id });
 
+export const readOriginId = (stanza: Element): string | undefined => {
+  const id = stanza.getChild('origin-id', STANZA_IDS)?.attrs.id;
+  return id ? String(id) : undefined;
+};
+
 export const readStanzaId = (stanza: Element, room: string): string | undefined => {
   const id = stanza.getChildren('stanza-id', STANZA_IDS).find((child) => bare(String(child.attrs.by ?? '')) === room)
     ?.attrs.id;

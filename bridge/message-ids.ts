@@ -4,6 +4,7 @@ export type RelayedMessage = {
   room: string;
   stanzaId: string;
   originId?: string;
+  messageId?: string;
   sender?: string;
   fileId?: string;
   channel: string;
@@ -35,6 +36,7 @@ const isStoredMessage = (value: unknown): value is StoredMessage => {
     typeof message.channel === 'string' &&
     typeof message.ts === 'string' &&
     isOptionalString(message.originId) &&
+    isOptionalString(message.messageId) &&
     isOptionalString(message.sender) &&
     isOptionalString(message.fileId) &&
     isOptionalString(message.threadTs) &&
@@ -90,6 +92,7 @@ export const createMessageIdWriter = (path: string) => {
 const slackKey = (channel: string, ts: string) => `${channel} ${ts}`;
 const roomKey = (room: string, id: string) => `${room} ${id}`;
 const everyTs = (message: RelayedMessage) => [message.ts, ...(message.laterPartsTs ?? [])];
+const senderIds = (message: RelayedMessage) => [message.originId, message.messageId].filter((id): id is string => !!id);
 
 const sameMessage = (a: RelayedMessage, b: RelayedMessage) =>
   a.room === b.room && a.stanzaId === b.stanzaId && a.channel === b.channel && a.ts === b.ts;
@@ -97,7 +100,7 @@ const sameMessage = (a: RelayedMessage, b: RelayedMessage) =>
 export class MessageIds {
   private readonly bySlackKey = new Map<string, RelayedMessage>();
   private readonly byRoomKey = new Map<string, RelayedMessage>();
-  private readonly byOriginKey = new Map<string, RelayedMessage>();
+  private readonly bySenderKey = new Map<string, RelayedMessage>();
 
   constructor(
     private readonly state: MessageIdState,
@@ -116,7 +119,7 @@ export class MessageIds {
     const replaced = [
       ...everyTs(message).map((ts) => this.bySlack(message.channel, ts)),
       this.byStanzaId(room, message.stanzaId),
-      message.originId ? this.byOriginId(room, message.originId) : undefined,
+      ...senderIds(message).map((id) => this.bySenderKey.get(roomKey(room, id))),
     ];
     for (const old of replaced) {
       if (old) {
@@ -141,8 +144,8 @@ export class MessageIds {
     return this.byRoomKey.get(roomKey(room, stanzaId));
   }
 
-  byOriginId(room: string, originId: string): RelayedMessage | undefined {
-    return this.byOriginKey.get(roomKey(room, originId));
+  byXmppId(room: string, id: string): RelayedMessage | undefined {
+    return this.byStanzaId(room, id) ?? this.bySenderKey.get(roomKey(room, id));
   }
 
   latestIn(room: string): RelayedMessage | undefined {
@@ -181,9 +184,10 @@ export class MessageIds {
         slackKey(message.channel, ts),
       ]),
       [this.byRoomKey, roomKey(message.room, message.stanzaId)],
-      ...(message.originId
-        ? [[this.byOriginKey, roomKey(message.room, message.originId)] as [Map<string, RelayedMessage>, string]]
-        : []),
+      ...senderIds(message).map((id): [Map<string, RelayedMessage>, string] => [
+        this.bySenderKey,
+        roomKey(message.room, id),
+      ]),
     ];
   }
 }

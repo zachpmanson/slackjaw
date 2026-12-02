@@ -105,7 +105,7 @@ export const withoutRanges = (
 };
 
 export type SlackThreadLookup = {
-  messageIds: Pick<MessageIds, 'bySlack' | 'byStanzaId' | 'byOriginId'>;
+  messageIds: Pick<MessageIds, 'bySlack' | 'byXmppId'>;
   rootInSlack: (channel: string, ts: string) => Promise<string | undefined>;
 };
 
@@ -122,7 +122,7 @@ export const slackThreadFor = async (
   channel: string,
   { messageIds, rootInSlack }: SlackThreadLookup,
 ): Promise<{ threadTs?: string; body: string; mentions: XmppMention[] }> => {
-  const replied = message.reply && messageIds.byStanzaId(message.room, message.reply.id);
+  const replied = message.reply && messageIds.byXmppId(message.room, message.reply.id);
   if (message.reply && replied && replied.channel === channel) {
     return {
       threadTs: replied.threadTs ?? replied.ts,
@@ -143,8 +143,7 @@ export const slackThreadFor = async (
       return { threadTs, ...unchanged };
     }
   }
-  const tagged =
-    messageIds.byStanzaId(message.room, message.thread) ?? messageIds.byOriginId(message.room, message.thread);
+  const tagged = messageIds.byXmppId(message.room, message.thread);
   return tagged && tagged.channel === channel ? { threadTs: tagged.threadTs ?? tagged.ts, ...unchanged } : unchanged;
 };
 

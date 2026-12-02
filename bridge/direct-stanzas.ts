@@ -6,7 +6,7 @@ import type { XmppMention } from './mentions.js';
 import { REFERENCES } from './muc-stanzas.js';
 import { readReactions } from './reactions.js';
 import { readMentions } from './relay.js';
-import { originId, STANZA_IDS } from './stanza-ids.js';
+import { originId, readOriginId } from './stanza-ids.js';
 import { type RoomReply, readReply, readThread } from './threads.js';
 
 const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
@@ -63,11 +63,6 @@ const readAddressing = (stanza: Element, domain: string): DirectAddressing | nul
   }
   const id = stanza.attrs.id === undefined ? undefined : String(stanza.attrs.id);
   return { ...(id === undefined ? {} : { id }), from, to, localpart: bareTo.slice(0, at) };
-};
-
-const readOriginId = (stanza: Element): string | undefined => {
-  const id = stanza.getChild('origin-id', STANZA_IDS)?.attrs.id;
-  return id ? String(id) : undefined;
 };
 
 export const readDirectStanza = (stanza: Element, domain: string): DirectStanza | null => {

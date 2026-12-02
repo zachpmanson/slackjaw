@@ -155,6 +155,36 @@ describe('readRoomMessage with edits', () => {
   });
 });
 
+describe('readRoomMessage IDs', () => {
+  it('reads both the message’s own id and its <origin-id> when they differ', () => {
+    const message = xml(
+      'message',
+      { from: `${ROOM}/Owner`, type: 'groupchat', id: 'client-id' },
+      xml('stanza-id', { by: ROOM, id: 's3', xmlns: SIDS }),
+      xml('origin-id', { xmlns: SIDS, id: 'origin-id' }),
+      xml('body', {}, 'hi'),
+    );
+    const read = readRoomMessage(message, OWN_NICKS);
+    assert.equal(read?.stanzaId, 's3');
+    assert.equal(read?.originId, 'origin-id');
+    assert.equal(read?.messageId, 'client-id');
+  });
+
+  it('reads an <origin-id> without an id, and an id without an <origin-id>', () => {
+    const originOnly = xml(
+      'message',
+      { from: `${ROOM}/Owner`, type: 'groupchat' },
+      xml('origin-id', { xmlns: SIDS, id: 'o1' }),
+      xml('body', {}, 'hi'),
+    );
+    const idOnly = xml('message', { from: `${ROOM}/Owner`, type: 'groupchat', id: 'i1' }, xml('body', {}, 'hi'));
+    assert.equal(readRoomMessage(originOnly, OWN_NICKS)?.originId, 'o1');
+    assert.equal(readRoomMessage(originOnly, OWN_NICKS)?.messageId, undefined);
+    assert.equal(readRoomMessage(idOnly, OWN_NICKS)?.messageId, 'i1');
+    assert.equal(readRoomMessage(idOnly, OWN_NICKS)?.originId, undefined);
+  });
+});
+
 describe('occupantKey', () => {
   it('ties a sender to their nick and, when known, their occupant ID or real address', () => {
     assert.equal(occupantKey('ann', 'occ-1', 'ann@example.org/phone'), 'ann occupant occ-1');

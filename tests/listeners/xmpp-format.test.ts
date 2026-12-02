@@ -23,9 +23,8 @@ const postFromRoom = async (format: XmppFormat | undefined) => {
     rooms: { occupantAt: () => undefined },
     messageIds: {
       record: async () => {},
-      byOriginId: () => undefined,
       bySlack: () => undefined,
-      byStanzaId: (_room, id) =>
+      byXmppId: (_room, id) =>
         id === 'root' ? { room: ROOM, stanzaId: 'root', channel: 'C1', ts: ROOT_TS } : undefined,
     },
     rootInSlack: async () => undefined,

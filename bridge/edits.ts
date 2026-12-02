@@ -39,7 +39,7 @@ export const readOccupantId = (stanza: Element): string | undefined => {
 };
 
 export const readMessageId = (stanza: Element): string | undefined => {
-  const id = stanza.attrs.id ?? stanza.getChild('origin-id', 'urn:xmpp:sid:0')?.attrs.id;
+  const id = stanza.attrs.id;
   return id ? String(id) : undefined;
 };
 
