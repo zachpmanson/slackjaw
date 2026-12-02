@@ -10,6 +10,7 @@ import {
   type BotCommandContext,
   FEATURE_OFF,
   NOT_ALLOWED,
+  notAllowedMessage,
   submitCreate,
 } from '../../listeners/commands/bots.js';
 
@@ -69,6 +70,7 @@ const setUp = ({ config }: { config?: BotAdminConfig } = { config: CONFIG }) => 
       : undefined,
     bridges: { roomFor: (channel) => (channel === 'C0GENERAL' ? 'general@muc.example.org' : undefined) },
     lookupUser: async (userId) => (userId === 'U0ADMIN' ? { isAdmin: true } : { isAdmin: false, isOwner: false }),
+    listWorkspaceAdmins: async () => ['U0ADMIN'],
     tellUser: async () => {},
   };
   const replies: string[] = [];
@@ -104,11 +106,12 @@ describe('/slackjaw bots', () => {
     assert.deepEqual(opened, []);
   });
 
-  it('refuses people who are not workspace admins or owners', async () => {
+  it('refuses people who are not workspace admins or owners, naming whom to ask', async () => {
     const { replies, opened, access, runCommand } = setUp();
     await runCommand('bots create', 'U0MEMBER');
     await runCommand('bots add pingbot@chat.example.org', 'U0MEMBER');
-    assert.deepEqual(replies, [NOT_ALLOWED, NOT_ALLOWED]);
+    const refusal = `${NOT_ALLOWED} Ask <@U0LISTED>, <@U0ADMIN>.`;
+    assert.deepEqual(replies, [refusal, refusal]);
     assert.deepEqual(opened, []);
     assert.deepEqual(access.list(), []);
   });
@@ -212,5 +215,24 @@ describe('create bot modal submission', () => {
       { response_action: 'errors', errors: { username: NOT_ALLOWED } },
     ]);
     assert.deepEqual(registered, []);
+  });
+});
+
+describe('notAllowedMessage', () => {
+  it('names each manager once, never the person asking', () => {
+    assert.equal(notAllowedMessage(['U0A', 'U0B', 'U0A', 'U0ME'], 'U0ME'), `${NOT_ALLOWED} Ask <@U0A>, <@U0B>.`);
+  });
+
+  it('names at most ten and counts the rest', () => {
+    const managers = Array.from({ length: 12 }, (_, index) => `U0${index}`);
+    const message = notAllowedMessage(managers, 'U0ME');
+    assert.ok(message.includes('<@U09>'));
+    assert.ok(!message.includes('<@U010>'));
+    assert.ok(message.endsWith(', or one of 2 more.'));
+  });
+
+  it('falls back to the plain refusal when there is no one else to ask', () => {
+    assert.equal(notAllowedMessage(['U0ME'], 'U0ME'), NOT_ALLOWED);
+    assert.equal(notAllowedMessage([], 'U0ME'), NOT_ALLOWED);
   });
 });

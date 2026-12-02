@@ -11,6 +11,8 @@ type ListedUser = {
   name?: string;
   deleted?: boolean;
   is_bot?: boolean;
+  is_admin?: boolean;
+  is_owner?: boolean;
   real_name?: string;
   profile?: { display_name?: string; image_72?: string; image_192?: string; image_512?: string };
 };
@@ -37,6 +39,18 @@ export const listSlackPeople =
     }
     return people;
   };
+
+export const listWorkspaceAdmins = (client: SlackClient) => async (): Promise<string[]> => {
+  const admins: string[] = [];
+  for await (const page of client.paginate('users.list', { limit: 200 })) {
+    for (const user of (page as { members?: ListedUser[] }).members ?? []) {
+      if (user.id && !user.deleted && !user.is_bot && (user.is_admin || user.is_owner)) {
+        admins.push(user.id);
+      }
+    }
+  }
+  return admins;
+};
 
 export class SlackPeople {
   private byLocalpart = new Map<string, SlackSender>();

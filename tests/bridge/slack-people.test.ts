@@ -1,7 +1,7 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import type { SlackSender } from '../../bridge/puppets.js';
-import { SlackPeople } from '../../bridge/slack-people.js';
+import { listWorkspaceAdmins, SlackPeople } from '../../bridge/slack-people.js';
 
 const DOMAIN = 'user.slack.example.org';
 
@@ -49,5 +49,31 @@ describe('SlackPeople', () => {
     people.forget();
     await people.find('nobody');
     assert.equal(calls.count, 2);
+  });
+});
+
+describe('listWorkspaceAdmins', () => {
+  it('lists active people who are workspace admins or owners, across pages', async () => {
+    const pages = [
+      {
+        members: [
+          { id: 'U0ADMIN', is_admin: true },
+          { id: 'U0MEMBER' },
+          { id: 'U0GONE', is_admin: true, deleted: true },
+        ],
+      },
+      {
+        members: [
+          { id: 'U0OWNER', is_owner: true },
+          { id: 'B0BOT', is_admin: true, is_bot: true },
+        ],
+      },
+    ];
+    const client = {
+      paginate: async function* () {
+        yield* pages;
+      },
+    } as unknown as Parameters<typeof listWorkspaceAdmins>[0];
+    assert.deepEqual(await listWorkspaceAdmins(client)(), ['U0ADMIN', 'U0OWNER']);
   });
 });

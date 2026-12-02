@@ -24,7 +24,7 @@ import { relayRetractionsToSlack } from './bridge/retractions-to-slack.js';
 import { slackDirectory } from './bridge/slack-directory.js';
 import { downloadSlackFile } from './bridge/slack-files.js';
 import { slackHistory } from './bridge/slack-history.js';
-import { listSlackPeople, SlackPeople } from './bridge/slack-people.js';
+import { listSlackPeople, listWorkspaceAdmins, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
 import { rootInSlack, ThreadRoots } from './bridge/threads.js';
 import { Topics } from './bridge/topics.js';
@@ -309,6 +309,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         const { user } = await app.client.users.info({ user: userId });
         return user && { isAdmin: user.is_admin, isOwner: user.is_owner };
       },
+      listWorkspaceAdmins: listWorkspaceAdmins(app.client),
       tellUser: async (userId, text) => {
         await app.client.chat.postMessage({ channel: await openDm(userId), text });
       },
