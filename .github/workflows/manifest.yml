@@ -1,0 +1,72 @@
+name: Sync Slack app manifest
+
+on:
+  push:
+    branches: [master]
+    paths: [manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: slack-manifest
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: vars.SLACK_MANIFEST_SYNC_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    env:
+      SLACK_SERVICE_TOKEN: ${{ secrets.SLACK_SERVICE_TOKEN }}
+      SLACK_APP_ID: ${{ vars.SLACK_APP_ID }}
+    steps:
+      - name: Check configuration
+        id: config
+        run: |
+          if [ -z "$SLACK_SERVICE_TOKEN" ]; then
+            echo "::notice::SLACK_SERVICE_TOKEN is not set; skipping the manifest sync"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$SLACK_APP_ID" ]; then
+            echo "::error::Set the SLACK_APP_ID repository variable to the Slack app to update"
+            exit 1
+          fi
+          echo "ready=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.config.outputs.ready == 'true'
+
+      - name: Validate the manifest
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          jq -n --slurpfile manifest manifest.json --arg app_id "$SLACK_APP_ID" \
+            '{manifest: $manifest[0], app_id: $app_id}' > request.json
+          curl -sS --fail-with-body https://slack.com/api/apps.manifest.validate \
+            -H "Authorization: Bearer $SLACK_SERVICE_TOKEN" \
+            -H 'Content-Type: application/json; charset=utf-8' \
+            --data @request.json > validate.json
+          jq -r '.warnings[]? | "::warning::\(.code // "warning"): \(.message) \(.pointer // "")"' validate.json
+          if [ "$(jq -r '.ok and ((.errors // []) | length == 0)' validate.json)" != true ]; then
+            jq -r '"::error::apps.manifest.validate failed: \(.error // "invalid manifest")"' validate.json
+            jq -r '.errors[]? | "::error::\(.message) \(.pointer // "")"' validate.json
+            exit 1
+          fi
+
+      - name: Update the Slack app
+        if: steps.config.outputs.ready == 'true'
+        run: |
+          curl -sS --fail-with-body https://slack.com/api/apps.manifest.update \
+            -H "Authorization: Bearer $SLACK_SERVICE_TOKEN" \
+            -H 'Content-Type: application/json; charset=utf-8' \
+            --data @request.json > update.json
+          if [ "$(jq -r .ok update.json)" != true ]; then
+            jq -r '"::error::apps.manifest.update failed: \(.error)"' update.json
+            jq -r '.errors[]? | "::error::\(.message) \(.pointer // "")"' update.json
+            exit 1
+          fi
+          if [ "$(jq -r '.permissions_updated // false' update.json)" = true ]; then
+            echo "::warning::The manifest changed the app's scopes. A workspace admin must approve or reinstall the app before they apply."
+          fi
+          echo "Updated Slack app $SLACK_APP_ID"

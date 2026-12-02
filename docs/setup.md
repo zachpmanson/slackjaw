@@ -132,6 +132,23 @@ modules:
 - The bridge must own the rooms to grant memberships, as it does for every room it created. In `XMPP_ROOM` it can only grant them if it is an owner there.
 - `/slackjaw` and the modals need the slash command and interactivity in [manifest.json](../manifest.json). Reinstall the app after updating it, which also grants any scopes added since the last install.
 
+## Syncing the manifest from GitHub
+
+The [Sync Slack app manifest](../.github/workflows/manifest.yml) GitHub Action validates [manifest.json](../manifest.json) with `apps.manifest.validate` and then applies it to one Slack app with `apps.manifest.update`. It runs on pushes to `master` that change `manifest.json`, and by hand from the Actions tab (Run workflow). It is off by default.
+
+To turn it on, in the repository's Settings, Secrets and variables, Actions:
+
+1. Get a service token with the [Slack CLI](https://docs.slack.dev/tools/slack-cli/guides/authorizing-the-slack-cli): run `slack auth token`, paste the `/slackauthticket` command it prints into a message box in the app's workspace, and enter the challenge code. The `xoxp-` token it prints doesn't expire. The token acts as the person who made it, who must be a collaborator on the app.
+2. Add it as the secret `SLACK_SERVICE_TOKEN`.
+3. Add the variable `SLACK_APP_ID`: the app's ID, `A…`, from its Basic Information page.
+4. Add the variable `SLACK_MANIFEST_SYNC_ENABLED` set to `true`.
+
+The job is skipped unless `SLACK_MANIFEST_SYNC_ENABLED` is `true`, and skipped with a notice if the secret is missing. With the secret but no `SLACK_APP_ID`, it fails.
+
+- The update replaces the app's whole configuration with `manifest.json`. Anything set by hand in the app's settings and missing from the file, such as [address commands](#slash-commands-for-xmpp-addresses), is removed.
+- A change to the bot's or a user's scopes still needs a workspace admin to approve the app, or to reinstall it, before the new scopes apply. The run warns when the update changed scopes. Other changes, such as a new slash command or event, apply at once.
+- The manifest describes one app. Each deployment, such as Termina's slack-relay, has its own Slack app, so it needs its own app ID and token, in its own fork or repository, or should leave the Action off. Never point two deployments at the same app.
+
 ## Run
 
 ```sh
