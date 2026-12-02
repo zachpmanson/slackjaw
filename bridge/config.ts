@@ -1,12 +1,14 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { type AddressCommand, readAddressCommands } from './address-commands.js';
+import { isBareJid } from './bot-names.js';
 import type { CatchUpLimits } from './catch-up.js';
 import type { UploadServiceLocation } from './http-upload.js';
 import type { JoinPartConfig } from './join-part.js';
 import type { AvatarLinks } from './occupants.js';
 import { isTimeZone } from './slack-dates.js';
 import { DEFAULT_MESSAGE_LENGTH, MIN_MESSAGE_LENGTH, SLACK_TEXT_LIMIT } from './split-message.js';
+import type { XmppAdminApiConfig } from './xmpp-admin-api.js';
 import { readXmppFormat, type XmppFormat } from './xmpp-format.js';
 
 export type XmppConfig = {
@@ -34,6 +36,13 @@ export type FileConfig = {
   urlHosts: ReadonlySet<string>;
 };
 
+export type BotAdminConfig = {
+  domain: string;
+  allowedDomains: ReadonlySet<string>;
+  admins: ReadonlySet<string>;
+  api: XmppAdminApiConfig;
+};
+
 export type BridgeConfig = {
   xmpp: XmppConfig;
   files: FileConfig;
@@ -49,6 +58,9 @@ export type BridgeConfig = {
   xmppFormat: XmppFormat;
   messageLength: number;
   joinPart?: JoinPartConfig;
+  bots?: BotAdminConfig;
+  roomMembers: string[];
+  botsFile: string;
 };
 
 export type MentionConfig = {
@@ -213,6 +225,57 @@ const readDirectMessageConfig = (env: Env): DirectMessageConfig => {
   return { allowedDomains: new Set(domains), stateFile: join(dirname(readStateFile(env)), 'direct-messages.json') };
 };
 
+const readApiPassword = (env: Env): string | undefined => {
+  const credential = env.CREDENTIALS_DIRECTORY && join(env.CREDENTIALS_DIRECTORY, 'xmpp-api-password');
+  if (credential && existsSync(credential)) {
+    return readFileSync(credential, 'utf8').trim();
+  }
+  return env.SLACKJAW_XMPP_API_PASSWORD || undefined;
+};
+
+const readRoomMembers = (env: Env): string[] => {
+  const members = readList(env.XMPP_ROOM_MEMBERS);
+  for (const member of members) {
+    if (!isBareJid(member)) {
+      throw new Error(`XMPP_ROOM_MEMBERS entry ${member} is not a bare XMPP address`);
+    }
+  }
+  return [...new Set(members)];
+};
+
+const readBotAdminConfig = (env: Env): BotAdminConfig | undefined => {
+  const domain = env.SLACKJAW_BOT_DOMAIN?.trim().toLowerCase();
+  const url = env.SLACKJAW_XMPP_API_URL?.trim();
+  const user = env.SLACKJAW_XMPP_API_USER?.trim();
+  if (!domain) {
+    if (url || user) {
+      throw new Error(
+        'Set SLACKJAW_BOT_DOMAIN to manage XMPP bots, or unset SLACKJAW_XMPP_API_URL and SLACKJAW_XMPP_API_USER',
+      );
+    }
+    return undefined;
+  }
+  if (!isBareJid(`bot@${domain}`)) {
+    throw new Error(`SLACKJAW_BOT_DOMAIN ${domain} is not a domain`);
+  }
+  if (!url || !/^https?:\/\//.test(url)) {
+    throw new Error('SLACKJAW_BOT_DOMAIN needs SLACKJAW_XMPP_API_URL, such as http://127.0.0.1:5280/api');
+  }
+  if (!user) {
+    throw new Error('SLACKJAW_BOT_DOMAIN needs SLACKJAW_XMPP_API_USER');
+  }
+  const password = readApiPassword(env);
+  if (!password) {
+    throw new Error('SLACKJAW_BOT_DOMAIN needs the credential xmpp-api-password or SLACKJAW_XMPP_API_PASSWORD');
+  }
+  return {
+    domain,
+    allowedDomains: new Set([domain, ...readList(env.XMPP_ROOM_MEMBER_DOMAINS)]),
+    admins: new Set(readList(env.SLACKJAW_BOT_ADMINS).map((id) => id.toUpperCase())),
+    api: { url, user, password },
+  };
+};
+
 export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
   const domain = requireEnv(env, 'XMPP_COMPONENT_DOMAIN').toLowerCase();
   const directMessages = readDirectMessageConfig(env);
@@ -238,5 +301,8 @@ export const readBridgeConfig = (env: Env = process.env): BridgeConfig => {
     xmppFormat: readXmppFormat(env.SLACKJAW_XMPP_FORMAT),
     messageLength: readMessageLength(env),
     joinPart: readJoinPart(env),
+    bots: readBotAdminConfig(env),
+    roomMembers: readRoomMembers(env),
+    botsFile: join(dirname(readStateFile(env)), 'bots.json'),
   };
 };

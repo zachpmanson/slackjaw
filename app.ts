@@ -1,6 +1,10 @@
 import { App, LogLevel, SocketModeReceiver } from '@slack/bolt';
 import 'dotenv/config';
 import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
+import { BotAccess } from './bridge/bot-access.js';
+import { BotAccounts } from './bridge/bot-accounts.js';
+import { MAX_BOT_AVATAR_BYTES } from './bridge/bot-avatars.js';
+import { loadBotState } from './bridge/bot-store.js';
 import { Bridges } from './bridge/bridges.js';
 import { CatchUp } from './bridge/catch-up.js';
 import { readBridgeConfig } from './bridge/config.js';
@@ -25,7 +29,9 @@ import { createStateWriter, loadState } from './bridge/state-store.js';
 import { rootInSlack, ThreadRoots } from './bridge/threads.js';
 import { Topics } from './bridge/topics.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
+import { createXmppAdminApi } from './bridge/xmpp-admin-api.js';
 import { connectXmppRooms } from './bridge/xmpp-rooms.js';
+import botCommands from './listeners/commands/bots.js';
 import commandListeners from './listeners/commands/index.js';
 import directMessageListeners from './listeners/direct-messages/index.js';
 import registerListeners from './listeners/index.js';
@@ -53,6 +59,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
 (async () => {
   try {
     const state = await loadState(config.stateFile);
+    const botState = await loadBotState(config.botsFile);
     const messageIds = new MessageIds(
       await loadMessageIds(config.messageIdsFile),
       createMessageIdWriter(config.messageIdsFile),
@@ -78,6 +85,25 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       roomOwners: config.xmpp.roomOwners,
       logger: app.logger,
       invalidatePublicRooms: feed?.invalidate,
+      onBridged: (channelId) => {
+        void botAccess.bridged(channelId);
+      },
+      onMadePrivate: (channelId) => {
+        void botAccess.madePrivate(channelId);
+      },
+    });
+    const botAccess = new BotAccess(botState, {
+      rooms,
+      bridges,
+      save: createStateWriter(config.botsFile),
+      notify: async (channel, text) => {
+        await app.client.chat.postMessage({
+          channel,
+          text,
+          blocks: [{ type: 'context', elements: [{ type: 'plain_text', text }] }],
+        });
+      },
+      logger: app.logger,
     });
     async function verifyPublicRoom(id: string): Promise<string | undefined> {
       const room = bridges.publicRoomFor(id);
@@ -244,6 +270,10 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       joined.catch(() => undefined),
     );
     await joined;
+    botAccess
+      .seed(config.roomMembers)
+      .then(() => botAccess.sync())
+      .catch((error) => app.logger.error('Unable to give bots access to the bridged rooms', error));
 
     registerListeners(app, { ...relayContext, bridges, order: catchUp, topics });
     directMessageListeners.register(app, {
@@ -261,6 +291,27 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       openDm,
       allowedDomains: config.directMessages.allowedDomains,
       dates: { timeZone: config.mentions.timeZone, now: () => new Date() },
+    });
+    botCommands.register(app, {
+      config: config.bots,
+      access: botAccess,
+      accounts: config.bots
+        ? new BotAccounts({
+            api: createXmppAdminApi(config.bots.api),
+            access: botAccess,
+            domain: config.bots.domain,
+            downloadAvatar: downloadSlackFile(process.env.SLACK_BOT_TOKEN ?? '', MAX_BOT_AVATAR_BYTES),
+            logger: app.logger,
+          })
+        : undefined,
+      bridges,
+      lookupUser: async (userId) => {
+        const { user } = await app.client.users.info({ user: userId });
+        return user && { isAdmin: user.is_admin, isOwner: user.is_owner };
+      },
+      tellUser: async (userId, text) => {
+        await app.client.chat.postMessage({ channel: await openDm(userId), text });
+      },
     });
     await app.start();
     try {

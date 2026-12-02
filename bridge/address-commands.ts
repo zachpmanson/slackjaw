@@ -26,6 +26,9 @@ export const readAddressCommands = (
     if (!allowedDomains.has(address.slice(address.indexOf('@') + 1))) {
       throw new Error(`SLACKJAW_ADDRESS_COMMANDS address ${address} is not on an XMPP_DIRECT_MESSAGE_DOMAINS domain`);
     }
+    if (command === '/slackjaw') {
+      throw new Error('SLACKJAW_ADDRESS_COMMANDS cannot use /slackjaw, which slackjaw uses itself');
+    }
     if (commands.has(command)) {
       throw new Error(`SLACKJAW_ADDRESS_COMMANDS sets ${command} twice`);
     }

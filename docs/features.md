@@ -208,6 +208,26 @@ A deployment can give XMPP addresses, such as bots, a Slack slash command each, 
 - If sending fails, only the person sees that it did.
 - The bridge acknowledges each command at once and sends it after, within Slack's three seconds.
 
+## XMPP bots
+
+Slack workspace admins can create XMPP accounts for bots and let them into bridged rooms, including private ones, with `/slackjaw bots` (see [Setup](setup.md#xmpp-bots)). It is off until `SLACKJAW_BOT_DOMAIN` is set, and then `/slackjaw` says so.
+
+- Only Slack workspace admins and owners (`users.info` `is_admin` or `is_owner`) and the users in `SLACKJAW_BOT_ADMINS` may use it. Everyone else gets a refusal only they see.
+- `/slackjaw bots create` opens a form: a username, which becomes `<username>@<SLACKJAW_BOT_DOMAIN>`; a password, generated (32 random characters) or typed in; the channels it may read, every bridged channel or only some; and an optional avatar. The username is 1 to 32 lowercase letters, digits, dots, hyphens and underscores, starting and ending with a letter or digit. A typed password is 12 to 256 characters, and Slack shows it as it is typed.
+- slackjaw registers the account with ejabberd's `register` API command. The form then shows the address and password once, with a note to save the password: slackjaw does not keep it, and never posts it to a channel, a DM or its log. An address that is taken, or that the server refuses, shows as an error on the username.
+- The avatar is a PNG, JPEG, GIF or WebP file of up to 512 KB. slackjaw downloads it with its bot token, checks its first bytes, and sets it as the account's vCard `PHOTO` with `set_vcard2`. If that fails, slackjaw tells the admin in its DM with them.
+- `/slackjaw bots` (or `bots list`) lists the bots, with buttons to change a bot's channels, reset its password, remove its access, or delete its account. A reset password (`change_password`) shows once in the same way. Resetting and deleting are only offered for accounts slackjaw created, and deleting (`unregister`) also removes the bot's access.
+- `/slackjaw bots add <address>` gives an existing account access to every bridged channel, and `/slackjaw bots add <address> here` to the current channel only. `/slackjaw bots remove <address>` takes the access away. The address must be on `SLACKJAW_BOT_DOMAIN` or an `XMPP_ROOM_MEMBER_DOMAINS` domain.
+- `XMPP_ROOM_MEMBERS` lists bots with access to every bridged channel from the config. The list shows them, but they can only be changed in the config. A bot taken out of `XMPP_ROOM_MEMBERS` loses its access at the next start.
+
+Access to a room works like this:
+
+- At startup, and whenever a bridge is created, resumed or its room is created again, slackjaw makes each bot whose channels include that channel a `member` of the room, with the same `muc#admin` request it uses for owners. It leaves a bot alone that already has `member`, `admin` or `owner`, and skips a bot that is banned (`outcast`) there.
+- The first time a bot gets access to a room, the room sends it a mediated invite ([XEP-0045](https://xmpp.org/extensions/xep-0045.html#invite)) with the reason `slackjaw gave you access to Slack #<channel>`. It is not invited again.
+- In a private channel, slackjaw posts `<address> can now read this channel through the XMPP bridge.` when a bot gets access, and `<address> can no longer read this channel through the XMPP bridge.` when it loses it. When a public channel is made private, it posts `<address> can read this channel through the XMPP bridge.` for each bot already in the room.
+- Taking access away sets the bot's affiliation to `none`, but only in rooms where slackjaw made it a member and it still is one. A bot someone else made a member, or promoted since, keeps its affiliation. In a members-only room, ejabberd then removes the bot. If the server refuses, slackjaw keeps a note of the grant and tries again at the next start.
+- The bots are saved in `bots.json`, next to the state file: each bot's address, its channels, whether slackjaw created it, and the rooms it was let into with whether slackjaw granted the membership. No passwords.
+
 ## Which channels are bridged
 
 - Every public channel. The bot joins each one at startup and each new one when it is created.
@@ -235,7 +255,7 @@ Each room the bridge created follows its Slack channel:
 A room is only made public when Slack explicitly reports the channel as public (`is_private: false`). If Slack leaves the field out, an existing room keeps its current visibility and a new room is created hidden and members-only.
 
 - In both, the archive (MAM) is on and the `XMPP_ROOM_OWNERS` stay owners.
-- Members of a private room are the owners and the puppets of the Slack people who have spoken there. A person who leaves the private Slack channel leaves the room and stops being a member. They become one again when they next speak there.
+- Members of a private room are the owners, the puppets of the Slack people who have spoken there, and the bots given access to it (see [XMPP bots](#xmpp-bots)). A person who leaves the private Slack channel leaves the room and stops being a member. They become one again when they next speak there.
 - When a channel is made private, the room becomes hidden and members-only. XMPP users who are not owners or members are removed from it, and the puppets in the room stay. When a channel is made public, the room is listed and opened, and its whole archive, including the time it was private, becomes readable by anyone, as the channel's history does in Slack.
 - The bridge learns of conversions from the message Slack posts in the channel (`channel_convert_to_private`, `channel_convert_to_public`). At startup it reads each channel's visibility again and corrects any room that does not match, so it also catches conversions missed while it was down, and rooms created before it recorded visibility. A room whose visibility is unknown is recreated as private.
 - "Anyone on the server" means any account on the XMPP server's own domains while federation is off. With federation on, a public room would be open to the whole XMPP network.

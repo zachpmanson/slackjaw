@@ -388,3 +388,51 @@ describe('reconcile', () => {
     assert.equal(bridges.status('G1'), 'left');
   });
 });
+
+describe('Bridges bot hooks', () => {
+  const setUpWithHooks = (state: BridgeState = emptyState()) => {
+    const rooms = new FakeRooms();
+    const events: string[] = [];
+    const bridges = new Bridges(state, async () => {}, rooms, {
+      mucService: MUC,
+      roomOwners: [OWNER],
+      logger: silent,
+      onBridged: (channelId) => events.push(`bridged ${channelId}`),
+      onMadePrivate: (channelId) => events.push(`private ${channelId}`),
+    });
+    return { bridges, rooms, events };
+  };
+
+  it('reports a new bridge, a resumed one and a recreated room', async () => {
+    const { bridges, rooms, events } = setUpWithHooks();
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    await bridges.deactivate('C1', 'archived');
+    await bridges.ensureBridged({ id: 'C1', name: 'general', isPrivate: false });
+    rooms.existing.clear();
+    await bridges.joinActiveRooms();
+    assert.deepEqual(events, ['bridged C1', 'bridged C1', 'bridged C1']);
+  });
+
+  it('reports a public channel made private, but not a first visibility reading', async () => {
+    const { bridges, events } = setUpWithHooks({
+      version: 1,
+      bridges: {
+        C1: { room: `general@${MUC}`, channelName: 'general', managed: true, status: 'active', isPrivate: false },
+        C2: { room: `old@${MUC}`, channelName: 'old', managed: true, status: 'active' },
+      },
+    });
+    await bridges.setVisibility('C1', true);
+    await bridges.setVisibility('C2', true);
+    await bridges.setVisibility('C1', true);
+    assert.deepEqual(events, ['private C1']);
+  });
+
+  it('describes an active bridge for bot notices', async () => {
+    const { bridges } = setUpWithHooks();
+    await bridges.ensureBridged({ id: 'G1', name: 'secret', isPrivate: true });
+    assert.deepEqual(bridges.bridgeOf('G1'), { room: `secret@${MUC}`, channelName: 'secret', isPrivate: true });
+    await bridges.deactivate('G1', 'left');
+    assert.equal(bridges.bridgeOf('G1'), undefined);
+  });
+});

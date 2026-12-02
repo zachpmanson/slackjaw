@@ -13,6 +13,12 @@ export type SlackChannel = SlackChannelRef & {
   isPrivate?: boolean;
 };
 
+export type ActiveBridge = {
+  room: string;
+  channelName: string;
+  isPrivate: boolean;
+};
+
 export type RoomControl = Pick<
   XmppRooms,
   'join' | 'configure' | 'grant' | 'grantOwner' | 'invite' | 'leave' | 'occupantsIn'
@@ -29,6 +35,8 @@ export type BridgeOptions = {
   roomOwners: string[];
   logger: BridgeLogger;
   invalidatePublicRooms?: () => Promise<void>;
+  onBridged?: (channelId: string) => void;
+  onMadePrivate?: (channelId: string) => void;
 };
 
 export const roomConfiguration = (channelName: string, isPrivate: boolean): Record<string, string> => ({
@@ -68,6 +76,13 @@ export class Bridges {
   managedRoomFor(channelId: string): string | undefined {
     const entry = this.state.bridges[channelId];
     return entry?.status === 'active' && entry.managed ? entry.room : undefined;
+  }
+
+  bridgeOf(channelId: string): ActiveBridge | undefined {
+    const entry = this.state.bridges[channelId];
+    return entry?.status === 'active'
+      ? { room: entry.room, channelName: entry.channelName, isPrivate: isPrivateOrUnknown(entry) }
+      : undefined;
   }
 
   status(channelId: string): BridgeStatus | undefined {
@@ -193,6 +208,7 @@ export class Bridges {
       await this.save(this.state);
       await this.enter(entry);
       this.options.logger.info(`Resumed bridging #${channel.name} (${channel.id}) <-> ${entry.room}`);
+      this.options.onBridged?.(channel.id);
     }
     if (entry) {
       if (channel.isPrivate !== undefined) {
@@ -216,6 +232,7 @@ export class Bridges {
         await this.save(this.state);
         await this.setUpRoom(room, channel.name, channel.isPrivate ?? true);
         this.options.logger.info(`Bridging #${channel.name} (${channel.id}) <-> new room ${room}`);
+        this.options.onBridged?.(channel.id);
         return;
       }
       if (outcome === 'joined') {
@@ -234,13 +251,20 @@ export class Bridges {
     if (outcome === 'created') {
       this.options.logger.warn(`Bridged XMPP room ${entry.room} was gone and has been created again`);
       await this.setUpRoom(entry.room, entry.channelName, isPrivateOrUnknown(entry));
+      const channelId = this.channelHolding(entry.room);
+      if (channelId) this.options.onBridged?.(channelId);
     }
   }
 
   private async applyVisibility(entry: BridgeEntry, isPrivate: boolean): Promise<void> {
+    const madePrivate = entry.isPrivate === false && isPrivate;
     if (entry.isPrivate !== isPrivate) {
       entry.isPrivate = isPrivate;
       await this.save(this.state);
+    }
+    if (madePrivate && entry.status === 'active') {
+      const channelId = this.channelHolding(entry.room);
+      if (channelId) this.options.onMadePrivate?.(channelId);
     }
     if (entry.status !== 'active') {
       return;
