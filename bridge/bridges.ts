@@ -28,6 +28,7 @@ export type BridgeOptions = {
   mucService: string;
   roomOwners: string[];
   logger: BridgeLogger;
+  invalidatePublicRooms?: () => Promise<void>;
 };
 
 export const roomConfiguration = (channelName: string, isPrivate: boolean): Record<string, string> => ({
@@ -101,14 +102,27 @@ export class Bridges {
     }
   }
 
+  publicRoomFor(channelId: string): string | undefined {
+    const entry = this.state.bridges[channelId];
+    return !this.queues.has(channelId) && entry?.status === 'active' && entry.managed && entry.isPrivate === false
+      ? entry.room
+      : undefined;
+  }
+
   ensureBridged(channel: SlackChannel): Promise<void> {
-    return this.serialize(channel.id, () => this.bridge(channel));
+    return this.serialize(channel.id, async () => {
+      if (channel.isPrivate !== false && this.state.bridges[channel.id]?.isPrivate === false) {
+        await this.invalidatePublicRooms();
+      }
+      await this.bridge(channel);
+    });
   }
 
   setVisibility(channelId: string, isPrivate: boolean): Promise<void> {
     return this.serialize(channelId, async () => {
       const entry = this.state.bridges[channelId];
       if (entry) {
+        if (isPrivate) await this.invalidatePublicRooms();
         await this.applyVisibility(entry, isPrivate);
       }
     });
@@ -135,6 +149,7 @@ export class Bridges {
         return;
       }
       const wasActive = entry.status === 'active';
+      if (wasActive && entry.isPrivate === false) await this.invalidatePublicRooms();
       entry.status = status;
       await this.save(this.state);
       if (wasActive) {
@@ -142,6 +157,12 @@ export class Bridges {
         this.options.logger.info(`Stopped bridging ${channelId} (${status}); kept ${entry.room}`);
       }
     });
+  }
+
+  private async invalidatePublicRooms(): Promise<void> {
+    await this.options
+      .invalidatePublicRooms?.()
+      .catch((error) => this.options.logger.error('Unable to invalidate the public-room feed', error));
   }
 
   private serialize(channelId: string, task: () => Promise<void>): Promise<void> {

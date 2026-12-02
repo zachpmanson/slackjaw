@@ -29,7 +29,7 @@ const collectChannels = async (
       channels.push({
         id: channel.id,
         name: channel.name,
-        isArchived: !!channel.is_archived,
+        isArchived: typeof channel.is_archived === 'boolean' ? channel.is_archived : undefined,
         isMember: alwaysMember || !!channel.is_member,
         isPrivate: typeof channel.is_private === 'boolean' ? channel.is_private : listsOnlyPublic ? false : undefined,
         ...(channel.topic?.value !== undefined ? { topic: channel.topic.value } : {}),

@@ -3,7 +3,7 @@ import type { BridgeLogger, Bridges } from './bridges.js';
 export type ChannelInfo = {
   id: string;
   name: string;
-  isArchived: boolean;
+  isArchived: boolean | undefined;
   isMember: boolean;
   isPrivate?: boolean;
   topic?: string;

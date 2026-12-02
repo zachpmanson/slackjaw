@@ -11,6 +11,7 @@ import { HttpUpload } from './bridge/http-upload.js';
 import { JoinPartNotices } from './bridge/join-part.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { createPositionWriter, loadPositions, Positions } from './bridge/positions.js';
+import { createPublicRoomFeed } from './bridge/public-room-feed.js';
 import { Puppets } from './bridge/puppets.js';
 import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
@@ -67,11 +68,27 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       app.logger,
       (room, stanzaId) => catchUp.roomUnrelayed(room, stanzaId),
     );
+    const directory = slackDirectory(app.client);
+    const feedPath = process.env.SLACKJAW_PUBLIC_ROOM_FEED;
+    const feed = feedPath
+      ? createPublicRoomFeed(feedPath, directory.listMemberChannels, (id) => verifyPublicRoom(id))
+      : undefined;
     const bridges = new Bridges(state, createStateWriter(config.stateFile), rooms, {
       mucService: config.xmpp.mucService,
       roomOwners: config.xmpp.roomOwners,
       logger: app.logger,
+      invalidatePublicRooms: feed?.invalidate,
     });
+    async function verifyPublicRoom(id: string): Promise<string | undefined> {
+      const room = bridges.publicRoomFor(id);
+      if (!room || !room.endsWith(`@${config.xmpp.mucService}`)) return;
+      try {
+        if ((await rooms.isOpenPublicRoom(room)) && bridges.publicRoomFor(id) === room) return room;
+      } catch (error) {
+        app.logger.warn(`Unable to verify public bridge room ${room}`, error);
+      }
+    }
+    await feed?.invalidate();
     const avatars = new Avatars(fetchImage, app.logger);
     const puppets = new Puppets(
       rooms,
@@ -247,11 +264,18 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
     });
     await app.start();
     try {
-      await reconcile(bridges, slackDirectory(app.client), app.logger, (channel) =>
+      await reconcile(bridges, directory, app.logger, (channel) =>
         topics.reconcile(channel.id, { topic: channel.topic, purpose: channel.purpose }),
       );
     } catch (error) {
       app.logger.error('Unable to catch up with Slack channels; existing bridges keep running', error);
+    }
+    if (feed) {
+      const refreshPublicRooms = () => {
+        void feed.refresh().catch((error) => app.logger.warn('Unable to refresh the public-room feed', error));
+      };
+      refreshPublicRooms();
+      setInterval(refreshPublicRooms, 30_000).unref();
     }
     app.logger.info(`Bridging ${bridges.activeChannels().length} Slack channels to XMPP`);
   } catch (error) {

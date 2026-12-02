@@ -54,8 +54,12 @@ const register = (
   });
 
   app.event('member_left_channel', async ({ event, client, logger }) => {
+    if (event.user === botUserId) {
+      await logFailure(logger, `leave ${event.channel}`, () => bridges.deactivate(event.channel, 'left'));
+      return;
+    }
     const room = bridges.privateRoomFor(event.channel);
-    if (!room || event.user === botUserId) {
+    if (!room) {
       return;
     }
     await logFailure(logger, `remove ${event.user} from ${room}`, async () => {

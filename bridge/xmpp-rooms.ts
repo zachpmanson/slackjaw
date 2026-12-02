@@ -56,6 +56,7 @@ export type XmppRooms = {
   join: (room: string) => Promise<JoinOutcome>;
   joinAs: (room: string, jid: string, nick: string, photoHash?: string) => Promise<JoinOutcome>;
   isPresent: (room: string, jid: string) => boolean;
+  isOpenPublicRoom: (room: string) => Promise<boolean>;
   occupantsIn: (room: string) => ReadonlyMap<string, string>;
   occupantAt: (room: string, nick: string) => Occupant | undefined;
   peopleIn: (room: string) => string[];
@@ -357,6 +358,18 @@ export const connectXmppRooms = async (
     join: (room) => joinAs(room, bridgeJid, config.nick),
     joinAs,
     isPresent: (room, jid) => occupants.get(room)?.has(jid) ?? false,
+    isOpenPublicRoom: async (room) => {
+      if (!occupants.get(room)?.has(bridgeJid)) return false;
+      const expected = {
+        'muc#roomconfig_publicroom': '1',
+        'muc#roomconfig_membersonly': '0',
+        'muc#roomconfig_passwordprotectedroom': '0',
+      };
+      const form = findConfigForm(await xmpp.iqCaller.request(configFormRequest(bridgeJid, room)));
+      return (
+        !!form && missingConfigFields(form, expected).length === 0 && changedConfigFields(form, expected).length === 0
+      );
+    },
     occupantsIn: (room) => new Map(occupants.get(room) ?? []),
     occupantAt: (room, nick) => occupantDetails.at(room, nick),
     peopleIn: (room) => occupantDetails.addressesIn(room, new Set(occupants.get(room)?.values())),
