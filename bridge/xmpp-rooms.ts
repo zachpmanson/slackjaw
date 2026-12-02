@@ -82,7 +82,7 @@ export type XmppRooms = {
     extra?: Element[],
     id?: string,
   ) => Promise<string | undefined>;
-  sendFile: (room: string, from: string, url: string, extra?: Element[]) => Promise<string | undefined>;
+  sendFile: (room: string, from: string, url: string, extra?: Element[], desc?: string) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
   react: (room: string, from: string, messageId: string, reactions: string[]) => Promise<void>;
   onReactions: (handler: (reactions: RoomReactions) => Promise<void>) => void;
@@ -433,7 +433,8 @@ export const connectXmppRooms = async (
     },
     send: (room, from, body, mentions = [], extra = [], id = randomUUID()) =>
       sendTracked(room, from, (tracked) => groupchatMessage(from, room, body, mentions, tracked, extra), id),
-    sendFile: (room, from, url, extra = []) => sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra)),
+    sendFile: (room, from, url, extra, desc) =>
+      sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra ?? [], desc)),
     request: (iq) => xmpp.iqCaller.request(iq),
     react: async (room, from, messageId, reactions) => {
       await xmpp.send(reactionsMessage(from, room, messageId, reactions, randomUUID()));

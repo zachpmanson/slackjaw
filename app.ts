@@ -12,6 +12,7 @@ import { readBridgeConfig } from './bridge/config.js';
 import { DirectMessages } from './bridge/direct-messages.js';
 import { DirectPartners } from './bridge/direct-partners.js';
 import { occupantKey } from './bridge/edits.js';
+import { type FileShareMessage, FileShares } from './bridge/file-shares.js';
 import { HttpUpload } from './bridge/http-upload.js';
 import { JoinPartNotices } from './bridge/join-part.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
@@ -162,11 +163,20 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       rooms.onReconnect(() => notices.reset());
     }
     const upload = new HttpUpload(rooms.request, config.xmpp.domain, config.files.upload);
+    const fileShares = new FileShares();
+    receiver.client.on('message', ({ event }: { event?: FileShareMessage }) => {
+      if (event) {
+        fileShares.observe(event);
+      }
+    });
     const xmppFileUploads = {
       files: app.client.files,
       urlHosts: config.files.urlHosts,
       maxBytes: config.files.maxBytes,
+      shares: fileShares,
+      unlistedHosts: new Set<string>(),
     };
+    const deleteFile = (file: string) => app.client.files.delete({ file });
     const openDm = async (userId: string) => {
       const { channel } = await app.client.conversations.open({ users: userId });
       if (!channel?.id) {
@@ -191,6 +201,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         postMessage: (post) => app.client.chat.postMessage(post),
         updateMessage: (update) => app.client.chat.update(update),
         deleteMessage: (channel, ts) => app.client.chat.delete({ channel, ts }),
+        deleteFile,
         files: xmppFileUploads,
         xmppFormat: config.xmppFormat,
         messageLength: config.messageLength,
@@ -230,6 +241,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         messageIds,
         senderOf: (room, nick, occupantId) => occupantKey(nick, occupantId, rooms.occupantAt(room, nick)?.jid),
         deleteMessage: (channel, ts) => app.client.chat.delete({ channel, ts }),
+        deleteFile,
         logger: app.logger,
       }),
     );

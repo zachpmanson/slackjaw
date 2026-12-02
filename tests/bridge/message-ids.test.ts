@@ -147,6 +147,14 @@ describe('MessageIds', () => {
     });
     assert.equal(after.bySlack('C1', message(4).ts)?.stanzaId, message(3).stanzaId);
   });
+
+  it('keeps the Slack file of a message from XMPP after a restart', async () => {
+    const path = await tempFile();
+    const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    await before.record({ ...message(1), originId: 'm1', sender: 'ann', fileId: 'F1' });
+    const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    assert.equal(after.byOriginId(ROOM, 'm1')?.fileId, 'F1');
+  });
 });
 
 describe('message ID file', () => {
@@ -179,6 +187,13 @@ describe('message ID file', () => {
     await assert.rejects(loadMessageIds(path), (error: Error) =>
       String((error.cause as Error).message).includes(`invalid entry for ${ROOM}`),
     );
+  });
+
+  it('refuses an entry whose file ID is not text', async () => {
+    const path = await tempFile();
+    const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', fileId: true };
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
+    await assert.rejects(loadMessageIds(path), /fix or delete it/);
   });
 
   it('refuses an entry whose sender ID is not text', async () => {

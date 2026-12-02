@@ -26,6 +26,8 @@ const ROOT_TS = '1700000000.000100';
 const REPLY_TS = '1700000000.000200';
 const REACTIONS = 'urn:xmpp:reactions:0';
 
+const FILE_TS = '1800000099.000100';
+
 const slackTs = (n: number) => `1800000000.${String(n).padStart(6, '0')}`;
 
 const setup = ({
@@ -44,6 +46,8 @@ const setup = ({
   const slackReactions: string[] = [];
   const sent: Element[] = [];
   const comments: string[] = [];
+  const fileThreads: (string | undefined)[] = [];
+  const deletedFiles: string[] = [];
   const uploads: { from: string; filename: string }[] = [];
   const partners = new Map<string, string>();
   const messageIds = new MessageIds(emptyMessageIdState(), async () => {});
@@ -90,12 +94,16 @@ const setup = ({
       deleteMessage: async (channel, ts) => {
         deletes.push(`${channel} ${ts}`);
       },
+      deleteFile: async (file) => {
+        deletedFiles.push(file);
+      },
       files: {
         files: {
           getUploadURLExternal: async () => ({ upload_url: 'https://files.slack.com/upload/v1/x', file_id: 'F9' }),
-          completeUploadExternal: async ({ channel_id, initial_comment }) => {
+          completeUploadExternal: async ({ channel_id, thread_ts, initial_comment }) => {
             comments.push(`${channel_id} ${initial_comment}`);
-            return {};
+            fileThreads.push(thread_ts);
+            return { files: [{ id: 'F9', shares: { private: { [channel_id]: [{ ts: FILE_TS }] } } }] };
           },
           info: async () => ({}),
         },
@@ -134,8 +142,16 @@ const setup = ({
     sent,
     partners,
     comments,
+    fileThreads,
+    deletedFiles,
     uploads,
   };
+};
+
+const settled = async (done: () => boolean) => {
+  for (let tries = 0; tries < 200 && !done(); tries++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
 };
 
 const chatTo = (to: string, body: string, from = `${ZACH}/phone`, id = 'm1', ...children: Element[]) =>
@@ -143,9 +159,17 @@ const chatTo = (to: string, body: string, from = `${ZACH}/phone`, id = 'm1', ...
 
 const errorCondition = (stanza: Element) => stanza.getChild('error')?.children[0] as Element | undefined;
 
-const fileTo = (to: string, url: string, body = url) => {
-  const stanza = chatTo(to, body);
-  stanza.append(xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url)));
+const fileTo = (
+  to: string,
+  url: string,
+  body = url,
+  { id = 'm1', desc, thread }: { id?: string; desc?: string; thread?: string } = {},
+) => {
+  const stanza = chatTo(to, body, `${ZACH}/phone`, id);
+  stanza.append(xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url), ...(desc ? [xml('desc', {}, desc)] : [])));
+  if (thread) {
+    stanza.append(xml('thread', {}, thread));
+  }
   return stanza;
 };
 
@@ -288,6 +312,75 @@ describe('direct messages from XMPP', () => {
     );
     assert.deepEqual(posts, []);
     assert.deepEqual(sent, []);
+  });
+});
+
+describe('direct message files from XMPP', () => {
+  const ALICE_JID = `alice@${DOMAIN}`;
+
+  const sentFile = async (dm: ReturnType<typeof setup>, ...stanzas: Element[]) => {
+    for (const stanza of stanzas) {
+      await dm.directMessages.fromXmpp(stanza);
+    }
+    await settled(() => !!dm.messageIds.byStanzaId(ZACH_DM, 'm1'));
+  };
+
+  it('remembers the uploaded file’s Slack ts for this conversation', async () => {
+    const dm = setup();
+    await sentFile(dm, fileTo(ALICE_JID, FILE_URL));
+    assert.deepEqual(dm.messageIds.byStanzaId(ZACH_DM, 'm1'), {
+      room: ZACH_DM,
+      stanzaId: 'm1',
+      originId: 'm1',
+      sender: ZACH,
+      fileId: 'F9',
+      channel: DM,
+      ts: FILE_TS,
+    });
+  });
+
+  it('reacts on Slack to the file, and deletes it when the sender retracts it', async () => {
+    const dm = setup();
+    await sentFile(dm, fileTo(ALICE_JID, FILE_URL));
+    await dm.directMessages.fromXmpp(reactionsTo('m1', ['👍']));
+    await dm.directMessages.fromXmpp(retractionTo('m1'));
+    assert.deepEqual(dm.slackReactions, [`add ${DM} ${FILE_TS} +1`]);
+    assert.deepEqual(dm.deletes, [`${DM} ${FILE_TS}`]);
+    assert.deepEqual(dm.deletedFiles, ['F9']);
+  });
+
+  it('changes the file’s comment when the sender corrects its caption', async () => {
+    const dm = setup();
+    await sentFile(dm, fileTo(ALICE_JID, FILE_URL, `photo\n${FILE_URL}`, { desc: 'photo' }));
+    await dm.directMessages.fromXmpp(correctionTo('m1', 'the beach'));
+    assert.deepEqual(dm.comments, [`${DM} ${ZACH}: photo`]);
+    assert.deepEqual(dm.updates, [{ channel: DM, ts: FILE_TS, text: `${ZACH}: the beach` }]);
+    assert.deepEqual(dm.posts, []);
+  });
+
+  it('takes the caption from <desc>', async () => {
+    const dm = setup();
+    await dm.directMessages.fromXmpp(fileTo(ALICE_JID, FILE_URL, `look\n${FILE_URL}`, { desc: 'the beach' }));
+    assert.deepEqual(dm.comments, [`${DM} ${ZACH}: the beach`]);
+  });
+
+  it('uploads a file into the thread of the bridged message its <thread> names, or of a reply', async () => {
+    const dm = setup();
+    await dm.directMessages.fromXmpp(chatTo(ALICE_JID, 'pics?', `${ZACH}/phone`, 'm0'));
+    await sentFile(dm, fileTo(ALICE_JID, FILE_URL, FILE_URL, { thread: 'm0' }));
+    assert.equal(dm.messageIds.byStanzaId(ZACH_DM, 'm1')?.threadTs, slackTs(1));
+    const reply = fileTo(ALICE_JID, FILE_URL, FILE_URL, { id: 'm3' });
+    reply.append(xml('reply', { xmlns: 'urn:xmpp:reply:0', to: ALICE_JID, id: 'm1' }));
+    await dm.directMessages.fromXmpp(reply);
+    await dm.directMessages.fromXmpp(fileTo(ALICE_JID, FILE_URL, FILE_URL, { id: 'm2' }));
+    assert.deepEqual(dm.fileThreads, [slackTs(1), slackTs(1), undefined]);
+  });
+
+  it('puts a reply to an uploaded file in a thread under the file', async () => {
+    const dm = setup();
+    await sentFile(dm, fileTo(ALICE_JID, FILE_URL));
+    await dm.directMessages.fromXmpp(chatTo(ALICE_JID, 'nice one', `${ZACH}/phone`, 'm2', threadIn('m1')));
+    assert.equal(dm.slackPosts[0]?.thread_ts, FILE_TS);
   });
 });
 
@@ -570,6 +663,29 @@ describe('direct message threads from Slack', () => {
     });
     assert.equal(dm.sent[0].getChildText('thread'), ROOT_TS);
     assert.equal(dm.messageIds.bySlack(DM, REPLY_TS)?.stanzaId, dm.sent[0].attrs.id);
+  });
+
+  it('sends the message text as each file’s <desc>, and the file in the thread', async () => {
+    const dm = setup();
+    await dm.directMessages.fromSlack(ALICE, ZACH, 'the notes', [], [{ id: 'F1', name: 'notes.txt', size: 5 }], {
+      channel: DM,
+      ts: REPLY_TS,
+      thread_ts: ROOT_TS,
+    });
+    const [text, file] = dm.sent;
+    assert.equal(text.getChildText('body'), 'the notes');
+    assert.equal(file.getChildText('body'), UPLOADED_URL);
+    assert.equal(file.getChild('x', 'jabber:x:oob')?.getChildText('desc'), 'the notes');
+    assert.equal(file.getChildText('thread'), ROOT_TS);
+  });
+
+  it('sends a file without text with no <desc>', async () => {
+    const dm = setup();
+    await dm.directMessages.fromSlack(ALICE, ZACH, '', [], [{ id: 'F1', name: 'notes.txt', size: 5 }], {
+      channel: DM,
+      ts: ROOT_TS,
+    });
+    assert.equal(dm.sent[0].getChild('x', 'jabber:x:oob')?.getChild('desc'), undefined);
   });
 });
 

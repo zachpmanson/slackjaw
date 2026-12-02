@@ -1,7 +1,9 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
 import type { Fetcher } from '../../bridge/downloads.js';
+import { FileShares } from '../../bridge/file-shares.js';
 import {
+  fileCaption,
   fileComment,
   fileLinkIn,
   fileNameFromUrl,
@@ -79,6 +81,13 @@ describe('fileNameFromUrl and fileComment', () => {
   it('names the file after the last path segment', () => {
     assert.equal(fileNameFromUrl(URL_ON_HOST), 'Report 2026.pdf');
     assert.equal(fileNameFromUrl('https://chat.example.org/'), 'file');
+  });
+
+  it('takes the caption from <desc>, else from the body without the link', () => {
+    assert.equal(fileCaption({ body: `chart\n${URL_ON_HOST}`, oobDesc: ' Q3 chart ' }, URL_ON_HOST), 'Q3 chart');
+    assert.equal(fileCaption({ body: `chart\n${URL_ON_HOST}` }, URL_ON_HOST), 'chart');
+    assert.equal(fileCaption({ body: URL_ON_HOST, oobDesc: '' }, URL_ON_HOST), '');
+    assert.equal(fileCaption({ body: 'just words' }, undefined), 'just words');
   });
 
   it('attributes the file to the XMPP sender', () => {
@@ -203,6 +212,45 @@ describe('where Slack posted an uploaded file', () => {
   it('only takes a share in the channel it uploaded to', () => {
     assert.equal(shareTsIn({ shares: { public: { C2: [{ ts: '1' }] } } }, 'C1'), undefined);
     assert.equal(shareTsIn({ shares: { public: { C1: [{}, { ts: '2' }] } } }, 'C1'), '2');
+  });
+
+  it('takes the ts from Slack’s own file_share message, and stops asking files.info', async () => {
+    const slack = fakeSlack();
+    const shares = new FileShares();
+    const shared = await relayXmppFile(
+      { nick: 'Bob', body: URL_ON_HOST },
+      { channel: 'D1' },
+      {
+        files: slack.files,
+        urlHosts: HOSTS,
+        maxBytes: 1024,
+        logger: silent,
+        fetcher: web().fetcher,
+        shares,
+        shareWaitsMs: [50, 50, 50],
+      },
+    );
+    const posted = shared?.postedTs();
+    shares.observe({ channel: 'D1', ts: '1700000003.000400', subtype: 'file_share', files: [{ id: 'F9' }] });
+    assert.equal(await posted, '1700000003.000400');
+    assert.equal(shared?.fileId, 'F9');
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(slack.calls.filter(([method]) => method === 'info').length, 0);
+  });
+
+  it('keeps asking when files.info fails once', async () => {
+    const slack = fakeSlack({ sharesByInfoCall: [{}, { public: { C1: [{ ts: '1700000004.000500' }] } }] });
+    const info = slack.files.info;
+    let failed = false;
+    slack.files.info = async (args) => {
+      if (!failed) {
+        failed = true;
+        throw new Error('ratelimited');
+      }
+      return info(args);
+    };
+    const shared = await upload(slack, { channel: 'C1' });
+    assert.equal(await shared?.postedTs(), '1700000004.000500');
   });
 
   it('gives up after a bounded number of tries', async () => {

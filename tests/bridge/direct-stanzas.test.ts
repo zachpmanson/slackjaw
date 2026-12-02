@@ -51,6 +51,11 @@ describe('readDirectStanza', () => {
     assert.equal(withBody?.kind === 'message' && withBody.oobUrl, url);
     const linkOnly = readDirectStanza(chat({}, oob), DOMAIN);
     assert.equal(linkOnly?.kind === 'message' && linkOnly.body, '');
+    const described = readDirectStanza(
+      chat({}, xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url), xml('desc', {}, 'photo'))),
+      DOMAIN,
+    );
+    assert.equal(described?.kind === 'message' && described.oobDesc, 'photo');
   });
 
   it('reads a message’s ids, correction, thread and reply', () => {

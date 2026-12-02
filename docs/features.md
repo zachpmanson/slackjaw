@@ -174,7 +174,7 @@ Many bots post Block Kit `blocks` or legacy `attachments`, with a `text` that is
 Slack to XMPP:
 
 - Each file shared in a bridged channel is downloaded with the bot token and uploaded to the XMPP server's HTTP File Upload service ([XEP-0363](https://xmpp.org/extensions/xep-0363.html)), asking for the upload slot as the sender's address.
-- The message text goes first, then one message per file whose body is the file's link, with an out-of-band link ([XEP-0066](https://xmpp.org/extensions/xep-0066.html)) so clients show it inline.
+- The message text goes first, then one message per file whose body is the file's link, with an out-of-band link ([XEP-0066](https://xmpp.org/extensions/xep-0066.html)) so clients show it inline. When the message has text, each file's out-of-band link carries it as its `<desc>`, so a bot can read the caption with the file.
 - A file over `SLACKJAW_MAX_FILE_MB` (default 25) is not downloaded. Its name and size go instead, as in `film.mov (40 MB, too large to bridge)`. A file that fails to download or upload goes as `report.pdf (3.1 MB, could not be bridged)`.
 - The upload service is `XMPP_UPLOAD_SERVICE`, or the one found by service discovery on the server above the component domain (`chat.example.org` for `user.chat.example.org`).
 - The XMPP server decides how long files live. Once it deletes one, the message still has its name in the link.
@@ -182,8 +182,11 @@ Slack to XMPP:
 XMPP to Slack:
 
 - A message with an out-of-band link, or a body that is only a link, to an `https://` URL on one of `XMPP_FILE_URL_HOSTS` is a file. The bridge downloads it, up to the same cap, and uploads it to the channel (`files.getUploadURLExternal` and `files.completeUploadExternal`) with `File from <nick>`, or `<nick>: <caption>`, as its comment.
+- The caption is the out-of-band link's `<desc>`. Without one, it is the body without the link, and without a reply's quote.
 - The file shows as uploaded by the app, not under the sender's nick and avatar: Slack file uploads can't set those.
-- Links to other hosts, files over the cap and files that fail are posted as an ordinary message with the link.
+- The bridge remembers the upload like a text message (see [Message IDs](#message-ids)), so replies and `<thread>`s put files in threads and messages in the file's thread (see [Threads](#threads)), and reactions, corrections of the caption and retractions reach the file (see [Reactions](#reactions) and [Edits and deletes](#edits-and-deletes)).
+- Links to other hosts, files over the cap and files that fail are posted as an ordinary message with the link, which is added after the text when the body leaves it out. The first out-of-band link to each host not on `XMPP_FILE_URL_HOSTS` is logged (`Posting XMPP file links on <host> to Slack as links`), once per host while the bridge runs.
+- `XMPP_FILE_URL_HOSTS` must list the host of every upload URL the XMPP server hands out. With ejabberd's `mod_http_upload` that is the host of `get_url`, which defaults to `put_url`; `@HOST@` in it becomes the virtual host of the account that asked for the slot. So with `put_url: "https://@HOST@/upload"` and two virtual hosts, list both.
 
 ## Direct messages
 
@@ -197,7 +200,7 @@ XMPP to Slack:
 - Chat states, receipts, errors and messages without a body or an out-of-band link are ignored, as are slackjaw's own posts. Retractions and reactions are read even without a body.
 - Threads, replies, edits, deletes and reactions work as in rooms (see [Threads](#threads), [Edits and deletes](#edits-and-deletes) and [Reactions](#reactions)). Each XMPP address a Slack person talks to is its own conversation within their one DM with slackjaw, and an XMPP message can only reply to, react to, correct or retract a message of its own conversation.
 - Where a person's DM message goes doesn't depend on its thread: a thread reply in Slack goes to their current partner too. It is a XEP-0461 reply only when the thread's first message belongs to that partner's conversation; otherwise it carries just its `<thread>`.
-- Files go both ways, as in rooms (see [Files](#files)). XMPP to Slack: a file link on one of `XMPP_FILE_URL_HOSTS` is uploaded into the person's DM with `File from <sender's address>`, or `<sender's address>: <caption>`, as its comment; other links are posted as a message. Slack to XMPP: each file a person sends in their DM with slackjaw is uploaded with HTTP File Upload, asking for the slot as their address, and sent to their XMPP partner as a chat message with an out-of-band link, after the message text. Files over `SLACKJAW_MAX_FILE_MB` or that fail go as their name and size.
+- Files go both ways, as in rooms (see [Files](#files)). XMPP to Slack: a file link on one of `XMPP_FILE_URL_HOSTS` is uploaded into the person's DM with `File from <sender's address>`, or `<sender's address>: <caption>`, as its comment; other links are posted as a message. Slack to XMPP: each file a person sends in their DM with slackjaw is uploaded with HTTP File Upload, asking for the slot as their address, and sent to their XMPP partner as a chat message with an out-of-band link, after the message text, which is also the link's `<desc>`. A file shared in a Slack thread carries the thread's `<thread>`. Files from either side are remembered like messages, so threads, reactions, and corrections and retractions from XMPP work on them. Files over `SLACKJAW_MAX_FILE_MB` or that fail go as their name and size.
 - Who each Slack person last talked to is saved in `direct-messages.json`, next to the state file.
 
 ## Slash commands for XMPP addresses
@@ -293,7 +296,7 @@ The bridge remembers which Slack message is which room message, so that later fe
 - XMPP to Slack: the bridge reads the room's ID from the message it receives, and the Slack timestamp from `chat.postMessage`. It also keeps the message's own `id` and who sent it (see [Edits and deletes](#edits-and-deletes)).
 - A Slack message with files becomes several room messages. The pair uses the first one: the text, or the first file when there is no text.
 - A long room message split into several Slack messages (see [Long messages](#long-messages)) pairs with its first part. The later parts' `ts` are kept with it, so a reaction or thread on any part finds the room message, and a reply or reaction from XMPP goes on the first part.
-- Files sent from XMPP to Slack are not remembered yet, since a Slack file upload doesn't return the message's `ts`.
+- A file from XMPP pairs with the Slack message its upload posted, and the pair also keeps the Slack file's ID. Slack's upload API doesn't always say where it posted the file, so the bridge takes the `ts` from the file's shares in the `files.completeUploadExternal` response, else from Slack's `file_share` message event for the file, else from `files.info`, which it asks for up to 30 seconds. Until then the file has no pair, so a reaction, reply, correction or retraction sent in those seconds stays on XMPP. If Slack never says, the bridge logs `Slack never reported where it posted the file from <id>`.
 - Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
 - [Direct messages](#direct-messages) have no room `<stanza-id>`, so their pairs use the chat message's own `id` (else its `<origin-id>`), and keep its `<origin-id>` too. Messages from Slack are sent with an `id` and the same `<origin-id>`. Each direct conversation, one Slack person's DM with slackjaw and one XMPP address, keeps its pairs apart from the others in that DM. A message sent with a slash command for an XMPP address pairs with its copy in the person's DM.
 - The pairs are saved in `message-ids.json`, next to the state file. Each room and each direct conversation keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
@@ -315,7 +318,7 @@ XMPP to Slack:
 - A XEP-0461 reply to a bridged message goes to that message's Slack thread, without its quote. Slack threads are one level deep, so a reply to a thread reply goes to the same thread.
 - Otherwise, a `<thread>` that is the `ts` of a message in that channel or DM goes to that message's thread. A Slack thread on a later part of a [split message](#long-messages) has that part's `ts`, so XMPP messages with it stay in that thread.
 - Otherwise, a `<thread>` that is the XMPP ID of a bridged message in that room or direct conversation goes to that message's Slack thread: the thread it is a reply in, or else one under it. The ID may be the room's `<stanza-id>` or the message's own `id`, for messages that came from Slack or from XMPP; the `<origin-id>` works too where the bridge keeps it (see [Message IDs](#message-ids)): for every message from Slack and every direct message, and for a room message from XMPP whose `<origin-id>` is its `id` or that has no `id`.
-- Files follow the same rules, so a file sent as a reply is uploaded into the thread.
+- Files follow the same rules, in rooms and direct messages, so a file sent as a reply, or with a `<thread>`, is uploaded into the thread. A bridged file is a bridged message too, so a `<thread>` or reply naming it goes to a thread under the file.
 - Anything else goes to the channel. A reply to a message the bridge doesn't know keeps its quote, so its context isn't lost.
 - The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, a bot can send that message's room `<stanza-id>` (or, in a direct message, its `id`) as the `<thread>`, or reply to it with XEP-0461.
 
@@ -344,11 +347,11 @@ Slack to XMPP:
 XMPP to Slack:
 
 - A correction updates the bot's Slack post with `chat.update`, through the same mentions and formatting conversion. It must come from the sender of the original: the same nick, and the same occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)) or else real JID when the room gives one. Corrections from anyone else are skipped and logged.
-- A retraction by the original sender deletes the bot's Slack post with `chat.delete`. It may name the room's `<stanza-id>` or, as older clients do, the message's own `id`.
+- A retraction by the original sender deletes the bot's Slack post with `chat.delete`. It may name the room's `<stanza-id>` or, as older clients do, the message's own `id`. For a file, it also deletes the file with `files.delete`, so it no longer shows in the channel's files.
 - In direct messages the sender is the bare address, so a correction or retraction must come from the address that sent the original. Only messages that came from XMPP can be corrected or retracted from XMPP; a Slack person's own DM messages stay.
 - A message posted as several Slack messages (see [Long messages](#long-messages)) is corrected part by part. A longer correction posts the parts it now needs after them, and a shorter one deletes the parts it no longer needs. A retraction deletes every part.
-- A moderator retraction ([XEP-0425](https://xmpp.org/extensions/xep-0425.html)), which the room sends from its own address, deletes the bot's Slack post too. Slack only lets the bot delete its own posts, so moderating a message that came from Slack leaves it on Slack.
-- Corrected file messages are skipped.
+- A moderator retraction ([XEP-0425](https://xmpp.org/extensions/xep-0425.html)), which the room sends from its own address, deletes the bot's Slack post, and its file, too. Slack only lets the bot delete its own posts, so moderating a message that came from Slack leaves it on Slack.
+- A correction of a file changes its upload's comment to the new caption: the correction's `<desc>`, else its body without the file's link. The file itself stays; a correction can't replace it. A correction that adds a file to a text message is skipped.
 
 Pairs saved by versions before this one have no message `id` or sender, so edits of those messages, and retractions by their XMPP senders, are skipped. Slack deletes and room moderation of them still go through.
 

@@ -7,6 +7,7 @@ export type RetractionsToSlack = {
   messageIds: Pick<MessageIds, 'byStanzaId' | 'byOriginId'>;
   senderOf: (room: string, nick: string, occupantId?: string) => string;
   deleteMessage: (channel: string, ts: string) => Promise<unknown>;
+  deleteFile?: (fileId: string) => Promise<unknown>;
   logger: BridgeLogger;
 };
 
@@ -18,7 +19,7 @@ const slackError = (error: unknown): string | undefined =>
 const cameFromSlack = (relayed: RelayedMessage) => !relayed.sender && !!relayed.originId;
 
 export const relayRetractionsToSlack =
-  ({ bridges, messageIds, senderOf, deleteMessage, logger }: RetractionsToSlack) =>
+  ({ bridges, messageIds, senderOf, deleteMessage, deleteFile, logger }: RetractionsToSlack) =>
   async (retraction: RoomRetraction): Promise<void> => {
     const { room, nick, id, moderated } = retraction;
     const channel = bridges.channelFor(room);
@@ -47,6 +48,13 @@ export const relayRetractionsToSlack =
           throw error;
         }
         logger.info(`Unable to delete Slack message ${channel} ${ts}: ${slackError(error)}`);
+      }
+    }
+    if (relayed.fileId && deleteFile) {
+      try {
+        await deleteFile(relayed.fileId);
+      } catch (error) {
+        logger.info(`Unable to delete Slack file ${relayed.fileId}: ${slackError(error) ?? error}`);
       }
     }
   };

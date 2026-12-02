@@ -57,6 +57,7 @@ const shareOne = async (
   puppets: FilePuppets,
   sharing: SlackFileSharing,
   extra: Element[],
+  caption: string | undefined,
 ): Promise<string | undefined> => {
   if (file.size && file.size > sharing.maxBytes) {
     return puppets.speak(room, sender, describe(file, file.size, 'too large to bridge'), [], extra);
@@ -70,7 +71,7 @@ const shareOne = async (
     contentType: file.mimetype || download.type || 'application/octet-stream',
     data: download.data,
   });
-  return puppets.shareFile(room, sender, url, extra);
+  return puppets.shareFile(room, sender, url, extra, caption);
 };
 
 export const shareSlackFiles = async (
@@ -81,6 +82,7 @@ export const shareSlackFiles = async (
   sharing: SlackFileSharing,
   logger: BridgeLogger,
   extra: Element[] = [],
+  caption?: string,
 ): Promise<string | undefined> => {
   let firstStanzaId: string | undefined;
   for (const file of files) {
@@ -89,7 +91,7 @@ export const shareSlackFiles = async (
     }
     let stanzaId: string | undefined;
     try {
-      stanzaId = await shareOne(room, sender, file, puppets, sharing, extra);
+      stanzaId = await shareOne(room, sender, file, puppets, sharing, extra, caption);
     } catch (error) {
       logger.warn(`Unable to bridge Slack file ${file.id} to ${room}`, error);
       stanzaId = await puppets.speak(room, sender, describe(file, file.size, 'could not be bridged'), [], extra);

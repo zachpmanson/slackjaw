@@ -566,6 +566,79 @@ describe('relaySlackMessage', () => {
   });
 });
 
+describe('relaySlackMessage with files', () => {
+  const shareFiles = async (message: Record<string, unknown>) => {
+    const spoken: { body: string; extra: Element[] }[] = [];
+    const shared: { url: string; extra: Element[]; desc?: string }[] = [];
+    const puppets = {
+      speak: async (_room: string, _sender: SlackSender, body: string, _mentions: XmppMention[], extra: Element[]) => {
+        spoken.push({ body, extra });
+        return 'text-id';
+      },
+      shareFile: async (_room: string, _sender: SlackSender, url: string, extra: Element[], desc?: string) => {
+        shared.push({ url, extra, ...(desc ? { desc } : {}) });
+        return 'file-id';
+      },
+      nickIn: () => 'Zach',
+      jidFor: () => 'zach@user.example.org/slackjaw',
+    } as unknown as Puppets;
+    const relay = relaySlackMessage(
+      {
+        bridges: { roomFor: () => THREAD_ROOM },
+        puppets,
+        messageIds: { record: async () => {}, bySlack: () => undefined },
+        own: { userId: 'U0SLACKJAW' },
+        mentions: noMentionContext,
+        files: noFiles,
+        componentDomain: 'user.example.org',
+      },
+      { users: { info: async () => ({ user: { name: 'zach', profile: {} } }) } } as never,
+      silent,
+      'xoxb-test',
+    );
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => new Response('png', { headers: { 'content-type': 'image/png' } });
+    try {
+      await relay({ channel: 'C1', user: 'U1', subtype: 'file_share', ...message });
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+    return { spoken, shared };
+  };
+
+  const chart = {
+    id: 'F1',
+    name: 'chart.png',
+    size: 3,
+    url_private: 'https://files.slack.com/files-pri/T1-F1/chart.png',
+  };
+
+  it('sends the message text first, then each file with the text as its <desc> and the thread', async () => {
+    const { spoken, shared } = await shareFiles({
+      text: 'Q3 *numbers*',
+      files: [chart],
+      ts: '1700000000.000300',
+      thread_ts: ROOT_TS,
+    });
+    assert.deepEqual(
+      spoken.map(({ body }) => body),
+      ['Q3 *numbers*'],
+    );
+    assert.deepEqual(
+      shared.map(({ url, extra, desc }) => [url, threadOf(extra), desc]),
+      [['https://upload.example.org/file', ROOT_TS, 'Q3 *numbers*']],
+    );
+  });
+
+  it('sends a file shared without text with no <desc>', async () => {
+    const { shared } = await shareFiles({ text: '', files: [chart], ts: '1700000000.000300' });
+    assert.deepEqual(
+      shared.map(({ extra, desc }) => [threadOf(extra), desc]),
+      [['1700000000.000300', undefined]],
+    );
+  });
+});
+
 describe('Slack /me actions', () => {
   it('relays a /me message as a XEP-0245 action from the sender’s puppet', async () => {
     const [spoken] = await relay({

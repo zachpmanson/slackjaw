@@ -22,6 +22,7 @@ const setUp = async (deleteError?: unknown) => {
   await ids.record(FROM_ANN);
   await ids.record(FROM_SLACK);
   const deleted: string[] = [];
+  const deletedFiles: string[] = [];
   const relay = relayRetractionsToSlack({
     bridges: { channelFor: (room) => (room === ROOM ? 'C1' : undefined) },
     messageIds: ids,
@@ -32,9 +33,12 @@ const setUp = async (deleteError?: unknown) => {
       }
       deleted.push(`${channel} ${ts}`);
     },
+    deleteFile: async (file) => {
+      deletedFiles.push(file);
+    },
     logger: silent,
   });
-  return { deleted, relay, ids };
+  return { deleted, deletedFiles, relay, ids };
 };
 
 const byAnn = (id: string): RoomRetraction => ({
@@ -46,6 +50,20 @@ const byAnn = (id: string): RoomRetraction => ({
 });
 
 describe('relayRetractionsToSlack', () => {
+  it('deletes a file’s Slack message and the file when its sender retracts it', async () => {
+    const { deleted, deletedFiles, relay, ids } = await setUp();
+    await ids.record({ ...FROM_ANN, stanzaId: 's6', originId: 'm6', ts: '6.1', fileId: 'F6' });
+    await relay(byAnn('m6'));
+    assert.deepEqual(deleted, ['C1 6.1']);
+    assert.deepEqual(deletedFiles, ['F6']);
+  });
+
+  it('deletes no file for a text message', async () => {
+    const { deletedFiles, relay } = await setUp();
+    await relay(byAnn('s1'));
+    assert.deepEqual(deletedFiles, []);
+  });
+
   it('deletes the Slack post when its sender retracts it by stanza ID or by their own message ID', async () => {
     for (const id of ['s1', 'm1']) {
       const { deleted, relay } = await setUp();

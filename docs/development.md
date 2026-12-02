@@ -17,7 +17,7 @@
 - `bridge/slack-dates.ts`: Slack dates (`<!date^…>`) in the configured time zone.
 - `bridge/user-groups.ts`: the cached list of Slack user groups.
 - `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
-- `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
+- `bridge/xmpp-files.ts` and `bridge/file-shares.ts`: XMPP file links to Slack uploads, their captions, and where Slack posted each upload.
 - `bridge/downloads.ts`: size-capped downloads.
 - `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages and their files, threads, edits, deletes and reactions, their stanzas and refusals, and who each Slack person last talked to.
 - `bridge/direct-conversations.ts`: the message-ID map key of each direct conversation.

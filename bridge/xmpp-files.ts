@@ -1,5 +1,6 @@
 import type { BridgeLogger } from './bridges.js';
 import { downloadCapped, type Fetcher } from './downloads.js';
+import type { FileShares } from './file-shares.js';
 import { escapeForSlack, type RoomMessage } from './relay.js';
 
 type SlackFileShare = { ts?: string };
@@ -32,6 +33,8 @@ export type XmppFileRelay = {
   labelComment?: (comment: string) => string;
   fetcher?: Fetcher;
   shareWaitsMs?: readonly number[];
+  shares?: Pick<FileShares, 'waitFor'>;
+  unlistedHosts?: Set<string>;
 };
 
 export type XmppFileDestination = {
@@ -40,11 +43,14 @@ export type XmppFileDestination = {
 };
 
 export type SharedFile = {
+  fileId: string;
   postedTs: () => Promise<string | undefined>;
 };
 
+export type XmppFileMessage = Pick<RoomMessage, 'nick' | 'body' | 'oobUrl' | 'oobDesc'>;
+
 const TRANSFER_TIMEOUT_MS = 60_000;
-const SHARE_WAITS_MS = [500, 1000, 2000, 4000];
+const SHARE_WAITS_MS = [500, 1000, 2000, 4000, 8000, 15_000];
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -57,10 +63,15 @@ export const waitForShareTs = async (
   fileId: string,
   channel: string,
   waitsMs: readonly number[] = SHARE_WAITS_MS,
+  found: () => boolean = () => false,
 ): Promise<string | undefined> => {
   for (const waitMs of waitsMs) {
     await wait(waitMs);
-    const ts = shareTsIn((await files.info({ file: fileId })).file, channel);
+    if (found()) {
+      return undefined;
+    }
+    const info = await files.info({ file: fileId }).catch(() => undefined);
+    const ts = shareTsIn(info?.file, channel);
     if (ts) {
       return ts;
     }
@@ -68,10 +79,50 @@ export const waitForShareTs = async (
   return undefined;
 };
 
+const firstFound = (lookups: Promise<string | undefined>[]): Promise<string | undefined> =>
+  new Promise((resolve) => {
+    let pending = lookups.length;
+    const settle = (ts: string | undefined) => {
+      pending -= 1;
+      if (ts) {
+        resolve(ts);
+      } else if (pending === 0) {
+        resolve(undefined);
+      }
+    };
+    for (const lookup of lookups) {
+      lookup.then(settle, () => settle(undefined));
+    }
+  });
+
+const postedTsOf = (
+  fileId: string,
+  channel: string,
+  { files, shares, shareWaitsMs = SHARE_WAITS_MS }: Pick<XmppFileRelay, 'files' | 'shares' | 'shareWaitsMs'>,
+): Promise<string | undefined> => {
+  let found = false;
+  const timeoutMs = shareWaitsMs.reduce((total, waitMs) => total + waitMs, 0);
+  return firstFound([
+    ...(shares ? [shares.waitFor(fileId, channel, timeoutMs)] : []),
+    waitForShareTs(files, fileId, channel, shareWaitsMs, () => found),
+  ]).then((ts) => {
+    found = true;
+    return ts;
+  });
+};
+
 const linkOn = (candidate: string, urlHosts: ReadonlySet<string>): string | undefined => {
   try {
     const url = new URL(candidate);
     return url.protocol === 'https:' && urlHosts.has(url.hostname.toLowerCase()) ? candidate : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const hostOf = (candidate: string): string | undefined => {
+  try {
+    return new URL(candidate).hostname.toLowerCase() || undefined;
   } catch {
     return undefined;
   }
@@ -94,6 +145,9 @@ export const fileNameFromUrl = (url: string): string => {
   }
 };
 
+export const fileCaption = (message: Pick<RoomMessage, 'body' | 'oobDesc'>, url: string | undefined): string =>
+  message.oobDesc?.trim() || (url ? message.body.replace(url, '') : message.body).trim();
+
 export const fileComment = (nick: string, caption: string): string =>
   caption ? `${escapeForSlack(nick)}: ${caption}` : `File from ${escapeForSlack(nick)}`;
 
@@ -101,13 +155,9 @@ export const uploadToSlack = async (
   url: string,
   destination: XmppFileDestination,
   comment: string,
-  {
-    files,
-    maxBytes,
-    fetcher = fetch,
-    shareWaitsMs,
-  }: Pick<XmppFileRelay, 'files' | 'maxBytes' | 'fetcher' | 'shareWaitsMs'>,
+  relay: Pick<XmppFileRelay, 'files' | 'maxBytes' | 'fetcher' | 'shareWaitsMs' | 'shares'>,
 ): Promise<SharedFile | undefined> => {
+  const { files, maxBytes, fetcher = fetch } = relay;
   const download = await downloadCapped(url, { maxBytes, timeoutMs: TRANSFER_TIMEOUT_MS, fetcher });
   if (download.kind === 'too-large') {
     return undefined;
@@ -135,21 +185,36 @@ export const uploadToSlack = async (
     completed.files?.find((file) => file.id === file_id),
     destination.channel,
   );
+  let posted: Promise<string | undefined> | undefined;
   return {
-    postedTs: async () => sharedAt ?? waitForShareTs(files, file_id, destination.channel, shareWaitsMs),
+    fileId: file_id,
+    postedTs: () => {
+      posted ??= sharedAt ? Promise.resolve(sharedAt) : postedTsOf(file_id, destination.channel, relay);
+      return posted;
+    },
   };
 };
 
+const noteUnlistedHost = (oobUrl: string | undefined, relay: XmppFileRelay) => {
+  const host = oobUrl && hostOf(oobUrl);
+  if (!host || relay.urlHosts.has(host) || relay.unlistedHosts?.has(host)) {
+    return;
+  }
+  relay.unlistedHosts?.add(host);
+  relay.logger.info(`Posting XMPP file links on ${host} to Slack as links: ${host} is not in XMPP_FILE_URL_HOSTS`);
+};
+
 export const relayXmppFile = async (
-  message: Pick<RoomMessage, 'nick' | 'body' | 'oobUrl'>,
+  message: XmppFileMessage,
   destination: XmppFileDestination,
   relay: XmppFileRelay,
 ): Promise<SharedFile | undefined> => {
   const url = fileLinkIn(message, relay.urlHosts);
   if (!url) {
+    noteUnlistedHost(message.oobUrl, relay);
     return undefined;
   }
-  const caption = message.body.replace(url, '').trim();
+  const caption = fileCaption(message, url);
   const comment = fileComment(message.nick, caption && (relay.formatCaption?.(caption) ?? escapeForSlack(caption)));
   try {
     return await uploadToSlack(url, destination, relay.labelComment?.(comment) ?? comment, relay);

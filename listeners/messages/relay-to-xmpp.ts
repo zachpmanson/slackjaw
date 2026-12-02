@@ -302,12 +302,12 @@ const relayText = async (
   roots: ThreadRoots,
   delayed: Element[],
   originId: string,
-): Promise<string | undefined> => {
+): Promise<{ stanzaId?: string; plain: string }> => {
   const { plain, threaded: converted } = await xmppTextFor(client, room, text, slackMessage, context, roots);
   const { body, mentions, extra } = converted;
   const stanzaId = await context.puppets.speak(room, sender, body, mentions, [...extra, ...delayed], originId);
   rememberRoot(roots, context.puppets, room, sender, slackMessage, plain);
-  return stanzaId;
+  return { ...(stanzaId ? { stanzaId } : {}), plain };
 };
 
 export const relaySlackMessage = (
@@ -334,9 +334,10 @@ export const relaySlackMessage = (
     const thread = threadOf(slackMessage);
     const delayed = sentAt ? [delay(sentAt, componentDomain)] : [];
     const originId = randomUUID();
-    const textStanzaId = text
+    const relayedText = text
       ? await relayText(client, room, sender, text, slackMessage, relayContext, roots, delayed, originId)
       : undefined;
+    const textStanzaId = relayedText?.stanzaId;
     const files = await Promise.all(sharedFiles.map((file) => withFileInfo(client, file)));
     const fileStanzaId =
       files.length > 0
@@ -352,6 +353,7 @@ export const relaySlackMessage = (
             },
             logger,
             [...(thread ? [threadElement(thread)] : []), ...delayed],
+            relayedText?.plain,
           )
         : undefined;
     const stanzaId = textStanzaId ?? fileStanzaId;

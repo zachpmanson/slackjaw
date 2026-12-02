@@ -6,6 +6,7 @@ import {
   HTTP_UPLOAD,
   offersHttpUpload,
   readDiscoItems,
+  readOobDesc,
   readOobUrl,
   readSlot,
   slotRequest,
@@ -91,6 +92,22 @@ describe('XEP-0066 out-of-band files', () => {
       fileMessage('alice@user.example/slackjaw', 'general@muc.example', 'https://up.example/a.png', 'm1').toString(),
       '<message from="alice@user.example/slackjaw" to="general@muc.example" type="groupchat" id="m1"><body>https://up.example/a.png</body><x xmlns="jabber:x:oob"><url>https://up.example/a.png</url></x><origin-id xmlns="urn:xmpp:sid:0" id="m1"/></message>',
     );
+  });
+
+  it('puts a caption in the OOB link’s <desc>, keeping the URL as the whole body', () => {
+    const message = fileMessage(
+      'a@user.example/slackjaw',
+      'r@muc.example',
+      'https://up.example/a.png',
+      'm1',
+      [],
+      ' chart ',
+    );
+    assert.equal(message.getChildText('body'), 'https://up.example/a.png');
+    assert.equal(message.getChild('x', 'jabber:x:oob')?.getChildText('desc'), 'chart');
+    assert.equal(readOobDesc(message), 'chart');
+    const bare = fileMessage('a@user.example/slackjaw', 'r@muc.example', 'https://up.example/a.png', 'm1', [], ' ');
+    assert.equal(bare.getChild('x', 'jabber:x:oob')?.getChild('desc'), undefined);
   });
 
   it('reads the OOB link of a message', () => {

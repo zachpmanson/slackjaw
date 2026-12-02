@@ -49,7 +49,7 @@ const commentedUploads = () => {
 const setUp = (
   files: RelayToSlackDeps['files'] = NO_FILES,
   logger: BridgeLogger = silent,
-  options: Pick<RelayToSlackDeps, 'messageLength' | 'xmppFormat'> = {},
+  options: Pick<RelayToSlackDeps, 'messageLength' | 'xmppFormat'> & Partial<Pick<RelayToSlackDeps, 'rootInSlack'>> = {},
 ) => {
   const posts: SlackPost[] = [];
   const updates: SlackUpdate[] = [];
@@ -395,7 +395,9 @@ describe('relayToSlack with a file', () => {
     await relay({ room: ROOM, nick: 'ann', body: FILE_URL, oobUrl: FILE_URL, mentions: [], stanzaId: 's2' });
     await settled(() => recorded.length > 0);
     assert.deepEqual(posts, []);
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 's2', sender: 'ann', channel: 'C1', ts: '1796116000.000200' }]);
+    assert.deepEqual(recorded, [
+      { room: ROOM, stanzaId: 's2', sender: 'ann', fileId: 'F9', channel: 'C1', ts: '1796116000.000200' },
+    ]);
   });
 
   it('records nothing, and says so, when Slack never reports the post', async () => {
@@ -410,5 +412,167 @@ describe('relayToSlack with a file', () => {
     await settled(() => warnings.length > 0);
     assert.deepEqual(recorded, []);
     assert.deepEqual(warnings, ['Slack never reported where it posted the file from s3']);
+  });
+});
+
+describe('relayToSlack with a file it can name', () => {
+  const FILE_URL = 'https://chat.example.org/upload/abc/chart.png';
+  const SHARED_TS = '1796116100.000100';
+
+  const sharedUploads = () => {
+    const completed: { thread_ts?: string; initial_comment?: string }[] = [];
+    let shares = 0;
+    const files: RelayToSlackDeps['files'] = {
+      files: {
+        getUploadURLExternal: async () => ({
+          upload_url: 'https://files.slack.com/upload/v1/xyz',
+          file_id: `F${shares + 1}`,
+        }),
+        completeUploadExternal: async ({ channel_id, thread_ts, initial_comment, files: [{ id }] }) => {
+          completed.push({ ...(thread_ts ? { thread_ts } : {}), ...(initial_comment ? { initial_comment } : {}) });
+          shares += 1;
+          return { files: [{ id, shares: { public: { [channel_id]: [{ ts: `1796116100.00010${shares - 1}` }] } } }] };
+        },
+        info: async () => assert.fail('looked up'),
+      },
+      urlHosts: new Set(['chat.example.org']),
+      maxBytes: 1024,
+      fetcher: async () => new Response('png'),
+    };
+    return { completed, files };
+  };
+
+  const settled = async (done: () => boolean) => {
+    for (let tries = 0; tries < 200 && !done(); tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+
+  const file = { room: ROOM, nick: 'ann', mentions: [], occupantId: 'occ-ann', oobUrl: FILE_URL };
+
+  it('records the file under its room ID and its own id, so corrections and retractions find it', async () => {
+    const { completed, files } = sharedUploads();
+    const { recorded, relay } = setUp(files);
+    await relay({ ...file, body: FILE_URL, stanzaId: 's1', originId: 'm1' });
+    await settled(() => recorded.length > 0);
+    assert.deepEqual(completed, [{ initial_comment: 'File from ann' }]);
+    assert.deepEqual(recorded, [
+      {
+        room: ROOM,
+        stanzaId: 's1',
+        originId: 'm1',
+        sender: 'ann occupant occ-ann',
+        fileId: 'F1',
+        channel: 'C1',
+        ts: SHARED_TS,
+      },
+    ]);
+  });
+
+  it('takes the caption from the link’s <desc> when it has one', async () => {
+    const { completed, files } = sharedUploads();
+    const { relay } = setUp(files);
+    await relay({ ...file, body: `look at this\n${FILE_URL}`, oobDesc: 'Q3 *chart*', stanzaId: 's1' });
+    assert.deepEqual(completed, [{ initial_comment: 'ann: Q3 *chart*' }]);
+  });
+
+  it('takes the caption from the body without the link when there is no <desc>', async () => {
+    const { completed, files } = sharedUploads();
+    const { relay } = setUp(files);
+    await relay({ ...file, body: `look at this\n${FILE_URL}`, stanzaId: 's1' });
+    assert.deepEqual(completed, [{ initial_comment: 'ann: look at this' }]);
+  });
+
+  it('uploads a reply to a bridged message into its thread, without the reply’s quote in the caption', async () => {
+    const { completed, files } = sharedUploads();
+    const { recorded, relay } = setUp(files);
+    await relay({ room: ROOM, nick: 'bob', body: 'where is the chart?', mentions: [], stanzaId: 's0' });
+    const quote = '> bob: where is the chart?\n';
+    await relay({
+      ...file,
+      body: `${quote}here\n${FILE_URL}`,
+      stanzaId: 's1',
+      reply: { id: 's0', fallback: [{ start: 0, end: quote.length }] },
+    });
+    assert.deepEqual(completed, [{ thread_ts: '1796115999.000100', initial_comment: 'ann: here' }]);
+    await settled(() => recorded.length > 1);
+    assert.equal(recorded[1]?.threadTs, '1796115999.000100');
+  });
+
+  it('uploads a file whose <thread> is a bridged message’s XMPP id into that message’s thread', async () => {
+    const { completed, files } = sharedUploads();
+    const { relay } = setUp(files);
+    await relay({ room: ROOM, nick: 'bob', body: 'chart please', mentions: [], stanzaId: 's0', originId: 'm0' });
+    await relay({ ...file, body: FILE_URL, stanzaId: 's1', thread: 'm0' });
+    assert.deepEqual(completed, [{ thread_ts: '1796115999.000100', initial_comment: 'File from ann' }]);
+  });
+
+  it('uploads a file whose <thread> is a Slack ts into that thread', async () => {
+    const { completed, files } = sharedUploads();
+    const { relay } = setUp(files, silent, {
+      rootInSlack: async (channel, ts) =>
+        channel === 'C1' && ts === '1796115000.000200' ? '1796115000.000100' : undefined,
+    });
+    await relay({ ...file, body: FILE_URL, stanzaId: 's1', thread: '1796115000.000200' });
+    assert.deepEqual(completed, [{ thread_ts: '1796115000.000100', initial_comment: 'File from ann' }]);
+  });
+
+  it('replies into the thread of an earlier file, by its room ID', async () => {
+    const { files } = sharedUploads();
+    const { posts, recorded, relay } = setUp(files);
+    await relay({ ...file, body: FILE_URL, stanzaId: 's1', originId: 'm1' });
+    await settled(() => recorded.length > 0);
+    await relay({ room: ROOM, nick: 'bob', body: 'nice', mentions: [], stanzaId: 's2', thread: 's1' });
+    assert.deepEqual(posts, [{ channel: 'C1', text: 'nice', username: 'bob', thread_ts: SHARED_TS }]);
+  });
+
+  it('changes the upload’s comment when its sender corrects the caption', async () => {
+    const { files } = sharedUploads();
+    const { posts, updates, recorded, relay } = setUp(files);
+    await relay({ ...file, body: `chart\n${FILE_URL}`, oobDesc: 'chart', stanzaId: 's1', originId: 'm1' });
+    await settled(() => recorded.length > 0);
+    await relay({
+      ...file,
+      body: `Q3 chart\n${FILE_URL}`,
+      oobDesc: 'Q3 chart',
+      stanzaId: 's2',
+      originId: 'm2',
+      replaces: 'm1',
+    });
+    await relay({ ...file, oobUrl: undefined, body: 'final chart', stanzaId: 's3', originId: 'm3', replaces: 'm1' });
+    await relay({ ...file, body: FILE_URL, stanzaId: 's4', originId: 'm4', replaces: 'm1' });
+    assert.deepEqual(posts, []);
+    assert.deepEqual(updates, [
+      { channel: 'C1', ts: SHARED_TS, text: 'ann: Q3 chart' },
+      { channel: 'C1', ts: SHARED_TS, text: 'ann: final chart' },
+      { channel: 'C1', ts: SHARED_TS, text: 'File from ann' },
+    ]);
+  });
+
+  it('skips a correction that turns a text message into a file', async () => {
+    const { files } = sharedUploads();
+    const { posts, updates, relay } = setUp(files);
+    await relay({ room: ROOM, nick: 'ann', body: 'soon', mentions: [], stanzaId: 's1', originId: 'm1' });
+    await relay({ ...file, occupantId: undefined, body: FILE_URL, stanzaId: 's2', replaces: 'm1' });
+    assert.equal(posts.length, 1);
+    assert.deepEqual(updates, []);
+  });
+
+  it('posts a file on another host as a message with its link, even when the body leaves the link out', async () => {
+    const infos: unknown[] = [];
+    const { posts, relay } = setUp(
+      { ...NO_FILES, unlistedHosts: new Set() },
+      { ...silent, info: (message: unknown) => infos.push(message) },
+    );
+    const elsewhere = 'https://files.example.net/x/chart.png';
+    await relay({ room: ROOM, nick: 'ann', body: 'chart', oobUrl: elsewhere, mentions: [], stanzaId: 's1' });
+    await relay({ room: ROOM, nick: 'ann', body: elsewhere, oobUrl: elsewhere, mentions: [], stanzaId: 's2' });
+    assert.deepEqual(
+      posts.map((post) => post.text),
+      [`chart\n${elsewhere}`, elsewhere],
+    );
+    assert.deepEqual(infos, [
+      'Posting XMPP file links on files.example.net to Slack as links: files.example.net is not in XMPP_FILE_URL_HOSTS',
+    ]);
   });
 });

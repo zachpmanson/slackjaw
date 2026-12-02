@@ -95,8 +95,14 @@ export class Puppets {
     return this.sendAs(room, sender, (jid) => this.rooms.send(room, jid, body, mentions, extra, id));
   }
 
-  shareFile(room: string, sender: SlackSender, url: string, extra: Element[] = []): Promise<string | undefined> {
-    return this.sendAs(room, sender, (jid) => this.rooms.sendFile(room, jid, url, extra));
+  shareFile(
+    room: string,
+    sender: SlackSender,
+    url: string,
+    extra: Element[] = [],
+    desc?: string,
+  ): Promise<string | undefined> {
+    return this.sendAs(room, sender, (jid) => this.rooms.sendFile(room, jid, url, extra, desc));
   }
 
   private sendAs(

@@ -4,19 +4,20 @@ import type { DirectToSlack } from '../../bridge/direct-messages.js';
 import type { MessageIds, RelayedMessage } from '../../bridge/message-ids.js';
 import { ReactionTally } from '../../bridge/reactions.js';
 import { type RelayToSlackDeps, relayToSlack } from '../../bridge/relay-to-slack.js';
-import { relayRetractionsToSlack } from '../../bridge/retractions-to-slack.js';
+import { type RetractionsToSlack, relayRetractionsToSlack } from '../../bridge/retractions-to-slack.js';
 import type { SlackPeople } from '../../bridge/slack-people.js';
 import { type ReactionsToSlack, relayReactionsToSlack } from '../reactions/relay-to-slack.js';
 
 export type DirectToSlackDeps = Pick<
   RelayToSlackDeps,
   'rootInSlack' | 'postMessage' | 'updateMessage' | 'deleteMessage' | 'files' | 'xmppFormat' | 'messageLength'
-> & {
-  client: ReactionsToSlack['client'];
-  people: Pick<SlackPeople, 'byJid'>;
-  messageIds: Pick<MessageIds, 'record' | 'bySlack' | 'byStanzaId' | 'byOriginId'>;
-  logger: BridgeLogger;
-};
+> &
+  Pick<RetractionsToSlack, 'deleteFile'> & {
+    client: ReactionsToSlack['client'];
+    people: Pick<SlackPeople, 'byJid'>;
+    messageIds: Pick<MessageIds, 'record' | 'bySlack' | 'byStanzaId' | 'byOriginId'>;
+    logger: BridgeLogger;
+  };
 
 export const directRelaysToSlack = (deps: DirectToSlackDeps): DirectToSlack => {
   const messageIds = {
@@ -48,6 +49,7 @@ export const directRelaysToSlack = (deps: DirectToSlackDeps): DirectToSlack => {
       messageIds,
       senderOf,
       deleteMessage: deps.deleteMessage,
+      ...(deps.deleteFile ? { deleteFile: deps.deleteFile } : {}),
       logger: deps.logger,
     }),
     react: relayReactionsToSlack({

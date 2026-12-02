@@ -5,6 +5,7 @@ export type RelayedMessage = {
   stanzaId: string;
   originId?: string;
   sender?: string;
+  fileId?: string;
   channel: string;
   ts: string;
   threadTs?: string;
@@ -35,6 +36,7 @@ const isStoredMessage = (value: unknown): value is StoredMessage => {
     typeof message.ts === 'string' &&
     isOptionalString(message.originId) &&
     isOptionalString(message.sender) &&
+    isOptionalString(message.fileId) &&
     isOptionalString(message.threadTs) &&
     (message.laterPartsTs === undefined ||
       (Array.isArray(message.laterPartsTs) && message.laterPartsTs.every((ts) => typeof ts === 'string')))

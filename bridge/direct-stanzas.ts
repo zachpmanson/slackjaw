@@ -1,7 +1,7 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
 import { RETRACTIONS, readCorrectedId } from './edits.js';
-import { OOB, readOobUrl } from './file-stanzas.js';
+import { oobLink, readOobDesc, readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import { REFERENCES } from './muc-stanzas.js';
 import { readReactions } from './reactions.js';
@@ -26,6 +26,7 @@ export type DirectMessage = DirectAddressing & {
   originId?: string;
   replaces?: string;
   oobUrl?: string;
+  oobDesc?: string;
   thread?: string;
   reply?: RoomReply;
 };
@@ -87,6 +88,7 @@ export const readDirectStanza = (stanza: Element, domain: string): DirectStanza 
   if (!body.trim() && !oobUrl) {
     return null;
   }
+  const oobDesc = oobUrl ? readOobDesc(stanza) : undefined;
   const origin = readOriginId(stanza);
   const messageId = addressing.id || origin;
   const replaces = readCorrectedId(stanza);
@@ -101,6 +103,7 @@ export const readDirectStanza = (stanza: Element, domain: string): DirectStanza 
     ...(origin || messageId ? { originId: origin ?? messageId } : {}),
     ...(replaces ? { replaces } : {}),
     ...(oobUrl ? { oobUrl } : {}),
+    ...(oobDesc ? { oobDesc } : {}),
     ...(thread ? { thread } : {}),
     ...(reply ? { reply } : {}),
   };
@@ -131,12 +134,19 @@ export const chatMessage = (
     ...extra,
   );
 
-export const chatFileMessage = (from: string, to: string, url: string, id?: string, extra: Element[] = []): Element =>
+export const chatFileMessage = (
+  from: string,
+  to: string,
+  url: string,
+  id?: string,
+  extra: Element[] = [],
+  desc?: string,
+): Element =>
   xml(
     'message',
     { from, to, type: 'chat', ...(id ? { id } : {}) },
     xml('body', {}, url),
-    xml('x', { xmlns: OOB }, xml('url', {}, url)),
+    oobLink(url, desc),
     ...(id ? [originId(id)] : []),
     ...extra,
   );

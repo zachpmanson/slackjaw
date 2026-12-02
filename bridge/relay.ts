@@ -1,7 +1,7 @@
 import type { Element } from '@xmpp/xml';
 import { SLACK_ACTION_SUBTYPE } from './actions.js';
 import { isRetraction, readCorrectedId, readMessageId, readOccupantId } from './edits.js';
-import { readOobUrl } from './file-stanzas.js';
+import { readOobDesc, readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import type { SlackMessageContent } from './message-text.js';
 import type { SlackFile } from './slack-files.js';
@@ -46,6 +46,7 @@ export type RoomMessage = {
   occupantId?: string;
   replaces?: string;
   oobUrl?: string;
+  oobDesc?: string;
   thread?: string;
   reply?: RoomReply;
 };
@@ -123,6 +124,7 @@ export const readRoomMessage = (
   const occupantId = readOccupantId(stanza);
   const replaces = readCorrectedId(stanza);
   const oobUrl = readOobUrl(stanza);
+  const oobDesc = oobUrl ? readOobDesc(stanza) : undefined;
   const thread = readThread(stanza);
   const reply = readReply(stanza, body);
   return {
@@ -135,6 +137,7 @@ export const readRoomMessage = (
     ...(occupantId ? { occupantId } : {}),
     ...(replaces ? { replaces } : {}),
     ...(oobUrl ? { oobUrl } : {}),
+    ...(oobDesc ? { oobDesc } : {}),
     ...(thread ? { thread } : {}),
     ...(reply ? { reply } : {}),
   };

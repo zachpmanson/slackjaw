@@ -132,6 +132,13 @@ describe('readRoomMessage', () => {
     );
   });
 
+  it('reads a shared file’s caption from its <desc>', () => {
+    const url = 'https://chat.example.org/upload/a.png';
+    const oob = xml('x', { xmlns: 'jabber:x:oob' }, xml('url', {}, url), xml('desc', {}, ' the chart '));
+    const message = readRoomMessage(groupchat(`${ROOM}/alice`, `the chart\n${url}`, oob), OWN_NICKS);
+    assert.equal(message?.oobDesc, 'the chart');
+  });
+
   it('reads mention references, and drops other reference types and broken offsets', () => {
     const reference = (attrs: Record<string, string>) => xml('reference', { xmlns: 'urn:xmpp:reference:0', ...attrs });
     const message = groupchat(

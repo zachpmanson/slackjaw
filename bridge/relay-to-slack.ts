@@ -8,7 +8,7 @@ import type { Puppets } from './puppets.js';
 import type { RoomMessage } from './relay.js';
 import { splitSlackText } from './split-message.js';
 import { type SlackThreadLookup, slackThreadFor } from './threads.js';
-import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
+import { fileCaption, fileComment, fileLinkIn, relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
 import type { XmppFormat } from './xmpp-format.js';
 import type { XmppRooms } from './xmpp-rooms.js';
 
@@ -72,6 +72,7 @@ const relayedWith = (original: RelayedMessage, partsTs: string[]): RelayedMessag
     stanzaId: original.stanzaId,
     ...(original.originId ? { originId: original.originId } : {}),
     ...(original.sender ? { sender: original.sender } : {}),
+    ...(original.fileId ? { fileId: original.fileId } : {}),
     channel: original.channel,
     ts,
     ...(original.threadTs ? { threadTs: original.threadTs } : {}),
@@ -79,10 +80,27 @@ const relayedWith = (original: RelayedMessage, partsTs: string[]): RelayedMessag
   };
 };
 
+const formatCaption = (deps: RelayToSlackDeps, room: string) => (caption: string) =>
+  xmppToSlack(caption, [], deps.puppets.slackUsersIn(room), undefined, deps.xmppFormat);
+
+const correctFileInSlack = async (
+  deps: RelayToSlackDeps,
+  message: RoomMessage,
+  original: RelayedMessage,
+  body: string,
+) => {
+  const caption = fileCaption(
+    { body, ...(message.oobDesc ? { oobDesc: message.oobDesc } : {}) },
+    fileLinkIn({ body, ...(message.oobUrl ? { oobUrl: message.oobUrl } : {}) }, deps.files.urlHosts) ?? message.oobUrl,
+  );
+  const text = fileComment(message.nick, caption && formatCaption(deps, message.room)(caption));
+  await deps.updateMessage({ channel: original.channel, ts: original.ts, text });
+};
+
 const correctInSlack = async (deps: RelayToSlackDeps, message: RoomMessage, channel: string, sender: string) => {
   const { room, nick, replaces } = message;
   const original = replaces ? deps.messageIds.byOriginId(room, replaces) : undefined;
-  if (!original || original.channel !== channel || original.sender !== sender || message.oobUrl) {
+  if (!original || original.channel !== channel || original.sender !== sender || (message.oobUrl && !original.fileId)) {
     deps.logger.info(`Skipping a correction from ${nick} in ${room}: it corrects no message they sent here`);
     return;
   }
@@ -90,6 +108,10 @@ const correctInSlack = async (deps: RelayToSlackDeps, message: RoomMessage, chan
     messageIds: deps.messageIds,
     rootInSlack: deps.rootInSlack,
   });
+  if (original.fileId) {
+    await correctFileInSlack(deps, message, original, body);
+    return;
+  }
   const text = await slackTextFor(deps, room, channel, { body, mentions });
   const parts = splitSlackText(text, deps.messageLength);
   const earlierTs = [original.ts, ...(original.laterPartsTs ?? [])];
@@ -124,7 +146,7 @@ const correctInSlack = async (deps: RelayToSlackDeps, message: RoomMessage, chan
 export const relayToSlack =
   (deps: RelayToSlackDeps) =>
   async (message: RoomMessage, sentAt?: Date): Promise<void> => {
-    const { bridges, puppets, rooms, messageIds, postMessage, avatarLinks, logger } = deps;
+    const { bridges, rooms, messageIds, postMessage, avatarLinks, logger } = deps;
     const { room, nick, stanzaId } = message;
     const channel = bridges.channelFor(room);
     if (!channel) {
@@ -139,25 +161,30 @@ export const relayToSlack =
       messageIds,
       rootInSlack: deps.rootInSlack,
     });
-    const record = (relayedId: string, ts: string, laterPartsTs: string[] = [], originId?: string) =>
+    const record = (relayedId: string, ts: string, laterPartsTs: string[] = [], fileId?: string) =>
       messageIds.record({
         room,
         stanzaId: relayedId,
-        ...(originId ? { originId } : {}),
+        ...(message.originId ? { originId: message.originId } : {}),
         sender,
+        ...(fileId ? { fileId } : {}),
         channel,
         ts,
         ...(threadTs ? { threadTs } : {}),
         ...(laterPartsTs.length > 0 ? { laterPartsTs } : {}),
       });
-    const slackUsers = puppets.slackUsersIn(room);
     const sharedFile = await relayXmppFile(
-      { nick, body, oobUrl: message.oobUrl },
+      {
+        nick,
+        body,
+        ...(message.oobUrl ? { oobUrl: message.oobUrl } : {}),
+        ...(message.oobDesc ? { oobDesc: message.oobDesc } : {}),
+      },
       { channel, ...(threadTs ? { threadTs } : {}) },
       {
         ...deps.files,
         logger,
-        formatCaption: (caption) => xmppToSlack(caption, [], slackUsers, undefined, deps.xmppFormat),
+        formatCaption: formatCaption(deps, room),
         ...(sentAt ? { labelComment: (comment: string) => withSentAt(comment, sentAt) } : {}),
       },
     );
@@ -170,13 +197,17 @@ export const relayToSlack =
               logger.warn(`Slack never reported where it posted the file from ${stanzaId}`);
               return;
             }
-            return record(stanzaId, ts);
+            return record(stanzaId, ts, [], sharedFile.fileId);
           })
           .catch((error) => logger.warn('Unable to save message IDs', error));
       }
       return;
     }
-    const text = await slackTextFor(deps, room, channel, { body, mentions });
+    const linked =
+      message.oobUrl && !body.includes(message.oobUrl)
+        ? [body.trim(), message.oobUrl].filter(Boolean).join('\n')
+        : body;
+    const text = await slackTextFor(deps, room, channel, { body: linked, mentions });
     const iconUrl = avatarUrl(rooms.occupantAt(room, nick), avatarLinks);
     const postedTs: string[] = [];
     try {
@@ -195,9 +226,7 @@ export const relayToSlack =
     } finally {
       const [ts, ...laterPartsTs] = postedTs;
       if (ts && stanzaId) {
-        record(stanzaId, ts, laterPartsTs, message.originId).catch((error) =>
-          logger.warn('Unable to save message IDs', error),
-        );
+        record(stanzaId, ts, laterPartsTs).catch((error) => logger.warn('Unable to save message IDs', error));
       }
     }
   };

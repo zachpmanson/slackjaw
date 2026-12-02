@@ -134,6 +134,7 @@ export class DirectMessages {
         ...(message.originId ? { originId: message.originId } : {}),
         ...(message.replaces ? { replaces: message.replaces } : {}),
         ...(message.oobUrl ? { oobUrl: message.oobUrl } : {}),
+        ...(message.oobDesc ? { oobDesc: message.oobDesc } : {}),
         ...(message.thread ? { thread: message.thread } : {}),
         ...(message.reply ? { reply: message.reply } : {}),
       });
@@ -175,7 +176,7 @@ export class DirectMessages {
     }
     const fileId =
       files.length > 0
-        ? await shareSlackFiles(to, sender, files, this.directFilePuppets(from), fileSharing, logger, threadExtra)
+        ? await shareSlackFiles(to, sender, files, this.directFilePuppets(from), fileSharing, logger, threadExtra, body)
         : undefined;
     await partners.remember(sender.userId, to);
     const stanzaId = textId ?? fileId;
@@ -306,9 +307,9 @@ export class DirectMessages {
         await xmpp.send(chatMessage(from, to, body, [], id, extra));
         return id;
       },
-      shareFile: async (to, _sender, url, extra) => {
+      shareFile: async (to, _sender, url, extra, desc) => {
         const id = randomUUID();
-        await xmpp.send(chatFileMessage(from, to, url, id, extra));
+        await xmpp.send(chatFileMessage(from, to, url, id, extra, desc));
         return id;
       },
     };

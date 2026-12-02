@@ -61,15 +61,28 @@ export const readSlot = (response: Element): UploadSlot => {
   return { putUrl, putHeaders, getUrl };
 };
 
-export const fileMessage = (from: string, room: string, url: string, id?: string, extra: Element[] = []): Element =>
+export const oobLink = (url: string, desc?: string): Element =>
+  xml('x', { xmlns: OOB }, xml('url', {}, url), ...(desc?.trim() ? [xml('desc', {}, desc.trim())] : []));
+
+export const fileMessage = (
+  from: string,
+  room: string,
+  url: string,
+  id?: string,
+  extra: Element[] = [],
+  desc?: string,
+): Element =>
   xml(
     'message',
     { from, to: room, type: 'groupchat', ...(id ? { id } : {}) },
     xml('body', {}, url),
-    xml('x', { xmlns: OOB }, xml('url', {}, url)),
+    oobLink(url, desc),
     ...extra,
     ...(id ? [originId(id)] : []),
   );
 
 export const readOobUrl = (stanza: Element): string | undefined =>
   stanza.getChild('x', OOB)?.getChildText('url')?.trim() || undefined;
+
+export const readOobDesc = (stanza: Element): string | undefined =>
+  stanza.getChild('x', OOB)?.getChildText('desc')?.trim() || undefined;
