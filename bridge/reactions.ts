@@ -19,10 +19,17 @@ const SKIN_TONES = ['\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3F
 const VARIATION_SELECTOR = '\u{FE0F}';
 const SKIN_TONE = /[\u{1F3FB}-\u{1F3FF}]/u;
 
-export const reactionsMessage = (from: string, room: string, messageId: string, reactions: string[], id: string) =>
+export const reactionsMessage = (
+  from: string,
+  to: string,
+  messageId: string,
+  reactions: string[],
+  id: string,
+  type: 'groupchat' | 'chat' = 'groupchat',
+) =>
   xml(
     'message',
-    { from, to: room, type: 'groupchat', id },
+    { from, to, type, id },
     xml(
       'reactions',
       { xmlns: REACTIONS, id: messageId },
@@ -31,18 +38,30 @@ export const reactionsMessage = (from: string, room: string, messageId: string, 
     xml('store', { xmlns: HINTS }),
   );
 
+export const readReactions = (stanza: Element): { messageId: string; reactions: string[] } | undefined => {
+  const reactions = stanza.getChild('reactions', REACTIONS);
+  const messageId = String(reactions?.attrs.id ?? '');
+  if (!reactions || !messageId) {
+    return undefined;
+  }
+  const chosen = reactions
+    .getChildren('reaction')
+    .map((reaction) => reaction.text().trim())
+    .filter((reaction) => reaction.length > 0);
+  return { messageId, reactions: [...new Set(chosen)] };
+};
+
 export const readRoomReactions = (
   stanza: Element,
   ownNicks: ReadonlyMap<string, ReadonlySet<string>>,
 ): RoomReactions | null => {
-  const reactions = stanza.getChild('reactions', REACTIONS);
-  if (!stanza.is('message') || stanza.attrs.type !== 'groupchat' || !reactions) {
+  const read = readReactions(stanza);
+  if (!stanza.is('message') || stanza.attrs.type !== 'groupchat' || !read) {
     return null;
   }
-  const messageId = String(reactions.attrs.id ?? '');
   const from = String(stanza.attrs.from ?? '');
   const slash = from.indexOf('/');
-  if (!messageId || slash === -1) {
+  if (slash === -1) {
     return null;
   }
   const room = from.slice(0, slash).toLowerCase();
@@ -51,17 +70,12 @@ export const readRoomReactions = (
   if (!roomNicks || roomNicks.has(nick) || stanza.getChild('delay', 'urn:xmpp:delay')) {
     return null;
   }
-  const chosen = reactions
-    .getChildren('reaction')
-    .map((reaction) => reaction.text().trim())
-    .filter((reaction) => reaction.length > 0);
   const occupantId = stanza.getChild('occupant-id', OCCUPANT_ID)?.attrs.id;
   return {
     room,
     nick,
     ...(occupantId ? { occupantId: String(occupantId) } : {}),
-    messageId,
-    reactions: [...new Set(chosen)],
+    ...read,
   };
 };
 

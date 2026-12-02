@@ -149,10 +149,9 @@ type SlackRootMessage = {
   text?: string;
 };
 
-const fetchRoot = async (
+export const fetchThreadRoot = async (
   client: SlackClient,
-  puppets: Puppets,
-  room: string,
+  nickOf: (sender: SlackSender) => string,
   channel: string,
   ts: string,
   format: XmppFormat | undefined,
@@ -163,9 +162,7 @@ const fetchRoot = async (
     return undefined;
   }
   const nick =
-    root.user && !root.bot_id
-      ? puppets.nickIn(room, await findSender(client, root.user))
-      : (root.username ?? root.bot_profile?.name);
+    root.user && !root.bot_id ? nickOf(await findSender(client, root.user)) : (root.username ?? root.bot_profile?.name);
   return nick ? { nick, text: slackToXmpp(root.text, { ...NO_NAMES, format }).body } : undefined;
 };
 
@@ -190,10 +187,16 @@ const threaded = async (
   }
   const root = await settled(
     context.roots.find(slackMessage.channel, rootTs, () =>
-      fetchRoot(context.client, context.puppets, room, slackMessage.channel, rootTs, context.format),
+      fetchThreadRoot(
+        context.client,
+        (sender) => context.puppets.nickIn(room, sender),
+        slackMessage.channel,
+        rootTs,
+        context.format,
+      ),
     ),
   );
-  return root ? withReply(withThread, { room, stanzaId: rootIds.stanzaId, root }) : withThread;
+  return root ? withReply(withThread, { to: `${room}/${root.nick}`, id: rootIds.stanzaId, root }) : withThread;
 };
 
 export const forgetSender = (userId: string) => {

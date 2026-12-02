@@ -1,18 +1,36 @@
+import { randomUUID } from 'node:crypto';
 import type { Element } from '@xmpp/xml';
 import type { BridgeLogger } from './bridges.js';
+import { conversationKey, readConversation } from './direct-conversations.js';
 import type { DirectPartners } from './direct-partners.js';
-import { chatFileMessage, chatMessage, type DirectMessage, readDirectMessage, refusal } from './direct-stanzas.js';
-import { type XmppMention, xmppToSlack } from './mentions.js';
-import { puppetLocalpart, type SlackSender } from './puppets.js';
+import { chatFileMessage, chatMessage, type DirectAddressing, readDirectStanza, refusal } from './direct-stanzas.js';
+import { correctionOf, RETRACTION_FALLBACK, type RoomRetraction, retractionOf } from './edits.js';
+import type { XmppMention } from './mentions.js';
+import type { MessageIds, RelayedMessage } from './message-ids.js';
+import { puppetLocalpart, puppetNick, type SlackSender } from './puppets.js';
+import { type RoomReactions, reactionsMessage } from './reactions.js';
+import type { RoomMessage } from './relay.js';
 import { type FilePuppets, type SlackFile, type SlackFileSharing, shareSlackFiles } from './slack-files.js';
 import type { SlackPeople } from './slack-people.js';
-import { splitSlackText } from './split-message.js';
-import { relayXmppFile, type XmppFileRelay } from './xmpp-files.js';
-import type { XmppFormat } from './xmpp-format.js';
+import {
+  rootOfReply,
+  type ThreadedText,
+  type ThreadRoot,
+  ThreadRoots,
+  threadElement,
+  threadOf,
+  withReply,
+} from './threads.js';
 
 export type DirectSlack = {
   openDm: (userId: string) => Promise<string>;
-  post: (channel: string, text: string, username: string) => Promise<void>;
+  threadRoot: (channel: string, ts: string) => Promise<ThreadRoot | undefined>;
+};
+
+export type DirectToSlack = {
+  relay: (message: RoomMessage) => Promise<void>;
+  retract: (retraction: RoomRetraction) => Promise<void>;
+  react: (reactions: RoomReactions) => Promise<void>;
 };
 
 export type DirectXmpp = {
@@ -22,14 +40,14 @@ export type DirectXmpp = {
 export type DirectMessagesOptions = {
   domain: string;
   allowedDomains: ReadonlySet<string>;
-  people: Pick<SlackPeople, 'find' | 'byJid'>;
+  people: Pick<SlackPeople, 'find'>;
   partners: Pick<DirectPartners, 'partnerOf' | 'remember'>;
   slack: DirectSlack;
+  toSlack: DirectToSlack;
   xmpp: DirectXmpp;
-  fileUploads: Pick<XmppFileRelay, 'files' | 'urlHosts' | 'maxBytes' | 'fetcher'>;
+  messageIds: Pick<MessageIds, 'record' | 'bySlack'>;
   fileSharing: SlackFileSharing;
-  xmppFormat?: XmppFormat;
-  messageLength?: number;
+  roots?: ThreadRoots;
   logger: BridgeLogger;
 };
 
@@ -37,6 +55,13 @@ export type SlackReplyOutcome =
   | { kind: 'sent'; to: string }
   | { kind: 'no-partner' }
   | { kind: 'not-allowed'; address: string };
+
+export type DirectSlackMessage = { channel: string; ts?: string; thread_ts?: string };
+
+export type DirectReactionTarget = {
+  key: string;
+  react: (sender: SlackSender, reactions: string[]) => Promise<void>;
+};
 
 const BARE_JID = /^[^\s@/<>:]+@[^\s@/<>:]+\.[^\s@/<>:]+$/;
 const ADDRESS_PREFIX = /^@?(?:<mailto:([^|>]+)(?:\|[^>]*)?>|([^\s@/<>:]+@[^\s@/<>:]+)):\s*/;
@@ -59,18 +84,22 @@ const BOT_PUPPET = /^bot-/;
 export const BOT_REFUSAL_TEXT = "Slack bots can't receive direct messages";
 
 export class DirectMessages {
-  constructor(private readonly options: DirectMessagesOptions) {}
+  private readonly roots: ThreadRoots;
+
+  constructor(private readonly options: DirectMessagesOptions) {
+    this.roots = options.roots ?? new ThreadRoots();
+  }
 
   isAllowed(address: string): boolean {
     return BARE_JID.test(bare(address)) && this.options.allowedDomains.has(domainOf(address));
   }
 
   async fromXmpp(stanza: Element): Promise<void> {
-    const message = readDirectMessage(stanza, this.options.domain);
+    const message = readDirectStanza(stanza, this.options.domain);
     if (!message) {
       return;
     }
-    const { people, partners, slack, logger, xmppFormat } = this.options;
+    const { people, partners, slack, toSlack, logger } = this.options;
     const sender = bare(message.from);
     if (!this.isAllowed(sender)) {
       logger.warn(`Refused a direct message from ${sender} to ${message.localpart}: domain not allowed`);
@@ -87,27 +116,32 @@ export class DirectMessages {
       return;
     }
     try {
-      const channel = await slack.openDm(person.userId);
-      const slackUsers = { byNick: new Map(), byJid: people.byJid() };
-      const sharedFile = await relayXmppFile(
-        { nick: sender, body: message.body, oobUrl: message.oobUrl },
-        { channel },
-        {
-          ...this.options.fileUploads,
-          logger,
-          formatCaption: (caption) => xmppToSlack(caption, [], slackUsers, undefined, xmppFormat),
-        },
-      );
-      if (!sharedFile) {
-        const body = message.body.trim() ? message.body : (message.oobUrl ?? '');
-        const text = xmppToSlack(body, message.mentions, slackUsers, undefined, xmppFormat);
-        for (const part of splitSlackText(text, this.options.messageLength)) {
-          await slack.post(channel, part, sender);
-        }
+      const room = conversationKey(await slack.openDm(person.userId), sender);
+      if (message.kind === 'retraction') {
+        await toSlack.retract({ room, nick: sender, id: message.retracts, moderated: false });
+        return;
       }
+      if (message.kind === 'reactions') {
+        await toSlack.react({ room, nick: sender, messageId: message.messageId, reactions: message.reactions });
+        return;
+      }
+      await toSlack.relay({
+        room,
+        nick: sender,
+        body: message.body.trim() ? message.body : (message.oobUrl ?? ''),
+        mentions: message.mentions,
+        ...(message.messageId ? { stanzaId: message.messageId } : {}),
+        ...(message.originId ? { originId: message.originId } : {}),
+        ...(message.replaces ? { replaces: message.replaces } : {}),
+        ...(message.oobUrl ? { oobUrl: message.oobUrl } : {}),
+        ...(message.thread ? { thread: message.thread } : {}),
+        ...(message.reply ? { reply: message.reply } : {}),
+      });
     } catch (error) {
-      logger.error(`Unable to deliver a direct message from ${sender} to Slack user ${person.userId}`, error);
-      await this.refuse(message, 'recipient-unavailable');
+      logger.error(`Unable to deliver a direct ${message.kind} from ${sender} to Slack user ${person.userId}`, error);
+      if (message.kind === 'message') {
+        await this.refuse(message, 'recipient-unavailable');
+      }
       return;
     }
     await partners.remember(person.userId, sender);
@@ -119,8 +153,9 @@ export class DirectMessages {
     body: string,
     mentions: XmppMention[] = [],
     files: SlackFile[] = [],
+    slackMessage?: DirectSlackMessage,
   ): Promise<SlackReplyOutcome> {
-    const { partners, xmpp, domain, fileSharing, logger } = this.options;
+    const { partners, xmpp, messageIds, fileSharing, logger } = this.options;
     const to = address ?? partners.partnerOf(sender.userId);
     if (!to) {
       return { kind: 'no-partner' };
@@ -128,33 +163,158 @@ export class DirectMessages {
     if (!this.isAllowed(to)) {
       return { kind: 'not-allowed', address: to };
     }
-    const from = `${puppetLocalpart(sender)}@${domain}/slackjaw`;
+    const from = this.puppetJid(sender);
+    const thread = slackMessage ? threadOf(slackMessage) : undefined;
+    const threadExtra = thread ? [threadElement(thread)] : [];
+    let textId: string | undefined;
     if (body.trim()) {
-      await xmpp.send(chatMessage(from, to, body, mentions));
+      textId = randomUUID();
+      const threaded = await this.threaded({ body, mentions, extra: threadExtra }, from, to, slackMessage);
+      await xmpp.send(chatMessage(from, to, threaded.body, threaded.mentions, textId, threaded.extra));
+      this.rememberRoot(sender, body, slackMessage);
     }
-    if (files.length > 0) {
-      await shareSlackFiles(to, sender, files, this.directFilePuppets(from), fileSharing, logger);
-    }
+    const fileId =
+      files.length > 0
+        ? await shareSlackFiles(to, sender, files, this.directFilePuppets(from), fileSharing, logger, threadExtra)
+        : undefined;
     await partners.remember(sender.userId, to);
+    const stanzaId = textId ?? fileId;
+    if (slackMessage?.ts && stanzaId) {
+      const threadTs = rootOfReply(slackMessage);
+      await messageIds
+        .record({
+          room: conversationKey(slackMessage.channel, to),
+          stanzaId,
+          ...(textId ? { originId: textId } : {}),
+          channel: slackMessage.channel,
+          ts: slackMessage.ts,
+          ...(threadTs ? { threadTs } : {}),
+        })
+        .catch((error) => logger.warn('Unable to save message IDs', error));
+    }
     return { kind: 'sent', to };
+  }
+
+  async correctFromSlack(
+    sender: SlackSender,
+    slackMessage: DirectSlackMessage,
+    body: string,
+    mentions: XmppMention[],
+  ): Promise<void> {
+    const relayed = this.relayedFromSlack(slackMessage.channel, slackMessage.ts);
+    if (!relayed?.message.originId) {
+      return;
+    }
+    const from = this.puppetJid(sender);
+    const { partner } = relayed;
+    const thread = threadOf(slackMessage);
+    const threaded = await this.threaded(
+      { body, mentions, extra: thread ? [threadElement(thread)] : [] },
+      from,
+      partner,
+      slackMessage,
+    );
+    await this.options.xmpp.send(
+      chatMessage(from, partner, threaded.body, threaded.mentions, randomUUID(), [
+        ...threaded.extra,
+        correctionOf(relayed.message.originId),
+      ]),
+    );
+    this.rememberRoot(sender, body, slackMessage);
+  }
+
+  async retractFromSlack(sender: SlackSender, channel: string, ts: string): Promise<void> {
+    const relayed = this.relayedFromSlack(channel, ts);
+    if (!relayed) {
+      return;
+    }
+    await this.options.xmpp.send(
+      chatMessage(
+        this.puppetJid(sender),
+        relayed.partner,
+        RETRACTION_FALLBACK,
+        [],
+        randomUUID(),
+        retractionOf(relayed.message.stanzaId),
+      ),
+    );
+  }
+
+  reactionTarget(channel: string, ts: string): DirectReactionTarget | undefined {
+    const relayed = this.relayedIn(channel, ts);
+    if (!relayed) {
+      return undefined;
+    }
+    const { message, partner } = relayed;
+    return {
+      key: `${message.room} ${message.stanzaId}`,
+      react: async (sender, reactions) => {
+        await this.options.xmpp.send(
+          reactionsMessage(this.puppetJid(sender), partner, message.stanzaId, reactions, randomUUID(), 'chat'),
+        );
+      },
+    };
+  }
+
+  private relayedIn(channel: string, ts: string | undefined): { message: RelayedMessage; partner: string } | undefined {
+    const message = ts ? this.options.messageIds.bySlack(channel, ts) : undefined;
+    const conversation = message && readConversation(message.room);
+    if (!message || conversation?.channel !== channel || !this.isAllowed(conversation.partner)) {
+      return undefined;
+    }
+    return { message, partner: conversation.partner };
+  }
+
+  private relayedFromSlack(channel: string, ts: string | undefined) {
+    const relayed = this.relayedIn(channel, ts);
+    return relayed && !relayed.message.sender ? relayed : undefined;
+  }
+
+  private puppetJid(sender: SlackSender): string {
+    return `${puppetLocalpart(sender)}@${this.options.domain}/slackjaw`;
+  }
+
+  private async threaded(
+    text: ThreadedText,
+    from: string,
+    to: string,
+    slackMessage: DirectSlackMessage | undefined,
+  ): Promise<ThreadedText> {
+    const rootTs = slackMessage && rootOfReply(slackMessage);
+    const rootIds = slackMessage && rootTs ? this.options.messageIds.bySlack(slackMessage.channel, rootTs) : undefined;
+    if (!slackMessage || !rootTs || !rootIds || rootIds.room !== conversationKey(slackMessage.channel, to)) {
+      return text;
+    }
+    const root = await this.roots
+      .find(slackMessage.channel, rootTs, () => this.options.slack.threadRoot(slackMessage.channel, rootTs))
+      .catch(() => undefined);
+    return root ? withReply(text, { to: rootIds.sender ? to : bare(from), id: rootIds.stanzaId, root }) : text;
+  }
+
+  private rememberRoot(sender: SlackSender, body: string, slackMessage: DirectSlackMessage | undefined) {
+    if (slackMessage?.ts && !rootOfReply(slackMessage)) {
+      this.roots.remember(slackMessage.channel, slackMessage.ts, { nick: puppetNick(sender), text: body });
+    }
   }
 
   private directFilePuppets(from: string): FilePuppets {
     const { xmpp } = this.options;
     return {
       jidFor: () => from,
-      speak: async (to, _sender, body) => {
-        await xmpp.send(chatMessage(from, to, body));
-        return undefined;
+      speak: async (to, _sender, body, _mentions, extra) => {
+        const id = randomUUID();
+        await xmpp.send(chatMessage(from, to, body, [], id, extra));
+        return id;
       },
-      shareFile: async (to, _sender, url) => {
-        await xmpp.send(chatFileMessage(from, to, url));
-        return undefined;
+      shareFile: async (to, _sender, url, extra) => {
+        const id = randomUUID();
+        await xmpp.send(chatFileMessage(from, to, url, id, extra));
+        return id;
       },
     };
   }
 
-  private async refuse(message: DirectMessage, condition: Parameters<typeof refusal>[1], text?: string) {
+  private async refuse(message: DirectAddressing, condition: Parameters<typeof refusal>[1], text?: string) {
     try {
       await this.options.xmpp.send(refusal(message, condition, text));
     } catch (error) {

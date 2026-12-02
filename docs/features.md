@@ -191,10 +191,12 @@ XMPP to Slack:
 - Slack to XMPP: a person's message in their DM with slackjaw goes, from their own address, to the XMPP address that last messaged them through slackjaw or that they last wrote to.
 - To write to someone else, start the message with their address and a colon: `zach@chat.example.org: lunch?` (a leading `@` is fine). Later messages keep going to that address until someone else messages them.
 - A DM to slackjaw before anyone has written, or to an address that isn't allowed, gets a short help reply.
-- Only addresses on `XMPP_DIRECT_MESSAGE_DOMAINS` can message Slack people, and Slack people can only message those addresses. By default these are the domains of `XMPP_ROOM_OWNERS`; set it empty to turn direct messages off. Anyone else gets a `service-unavailable` error.
+- Only addresses on `XMPP_DIRECT_MESSAGE_DOMAINS` can message Slack people, and Slack people can only message those addresses. By default these are the domains of `XMPP_ROOM_OWNERS`; set it empty to turn direct messages off. Anyone else gets a `service-unavailable` error, also for a correction, retraction or reaction, and nothing of theirs reaches Slack. Edits, deletes and reactions on the Slack side are not sent to an address that is no longer allowed.
 - An address that is no Slack person gets an `item-not-found` error. The bridge looks people up with `users.list`, and lists again at most once a minute for an unknown name or after a profile change.
 - Other bots' `bot-<id>` addresses (see [Other bots](#other-bots)) can't be messaged: Slack gives one app no useful way to send a direct message to another app's bot. A chat message to one gets a `feature-not-implemented` error with the text `Slack bots can't receive direct messages`.
-- Chat states, receipts, errors and messages without a body or an out-of-band link are ignored, as are slackjaw's own posts.
+- Chat states, receipts, errors and messages without a body or an out-of-band link are ignored, as are slackjaw's own posts. Retractions and reactions are read even without a body.
+- Threads, replies, edits, deletes and reactions work as in rooms (see [Threads](#threads), [Edits and deletes](#edits-and-deletes) and [Reactions](#reactions)). Each XMPP address a Slack person talks to is its own conversation within their one DM with slackjaw, and an XMPP message can only reply to, react to, correct or retract a message of its own conversation.
+- Where a person's DM message goes doesn't depend on its thread: a thread reply in Slack goes to their current partner too. It is a XEP-0461 reply only when the thread's first message belongs to that partner's conversation; otherwise it carries just its `<thread>`.
 - Files go both ways, as in rooms (see [Files](#files)). XMPP to Slack: a file link on one of `XMPP_FILE_URL_HOSTS` is uploaded into the person's DM with `File from <sender's address>`, or `<sender's address>: <caption>`, as its comment; other links are posted as a message. Slack to XMPP: each file a person sends in their DM with slackjaw is uploaded with HTTP File Upload, asking for the slot as their address, and sent to their XMPP partner as a chat message with an out-of-band link, after the message text. Files over `SLACKJAW_MAX_FILE_MB` or that fail go as their name and size.
 - Who each Slack person last talked to is saved in `direct-messages.json`, next to the state file.
 
@@ -293,7 +295,8 @@ The bridge remembers which Slack message is which room message, so that later fe
 - A long room message split into several Slack messages (see [Long messages](#long-messages)) pairs with its first part. The later parts' `ts` are kept with it, so a reaction or thread on any part finds the room message, and a reply or reaction from XMPP goes on the first part.
 - Files sent from XMPP to Slack are not remembered yet, since a Slack file upload doesn't return the message's `ts`.
 - Only rooms that archive (MAM) give messages an ID. The bridge's own rooms do; a room like `XMPP_ROOM` may not, and then its messages are not remembered.
-- The pairs are saved in `message-ids.json`, next to the state file. Each room keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
+- [Direct messages](#direct-messages) have no room `<stanza-id>`, so their pairs use the chat message's own `id` (else its `<origin-id>`), and keep its `<origin-id>` too. Messages from Slack are sent with an `id` and the same `<origin-id>`. Each direct conversation, one Slack person's DM with slackjaw and one XMPP address, keeps its pairs apart from the others in that DM. A message sent with a slash command for an XMPP address pairs with its copy in the person's DM.
+- The pairs are saved in `message-ids.json`, next to the state file. Each room and each direct conversation keeps its last 2,000 messages. If the file can't be read, the bridge stops; delete the file to start without the pairs.
 
 ## Threads
 
@@ -304,25 +307,27 @@ Slack to XMPP:
 - Every message carries a `<thread>`: the `ts` of its Slack thread's first message for a thread reply, or its own `ts` for a top-level message. A bot can start a Slack thread under any message by sending that `<thread>` back.
 - A thread reply, including one also sent to the channel, is also a XEP-0461 reply to the thread's first message, with a one-line quote of it at the start of the body: `> Alice: Where shall we eat?`. A [XEP-0428](https://xmpp.org/extensions/xep-0428.html) fallback marks the quote, so clients that show replies hide it.
 - If the room never gave the thread's first message an ID (see [Message IDs](#message-ids)), the reply carries only its `<thread>`.
+- In direct messages the reply names the thread's first message by the `id` it was relayed with, and its author's bare address.
 - Files shared in a thread carry the thread's `<thread>` too, but no reply or quote.
 
 XMPP to Slack:
 
 - A XEP-0461 reply to a bridged message goes to that message's Slack thread, without its quote. Slack threads are one level deep, so a reply to a thread reply goes to the same thread.
-- Otherwise, a `<thread>` that is the `ts` of a message in that channel goes to that message's thread. A Slack thread on a later part of a [split message](#long-messages) has that part's `ts`, so XMPP messages with it stay in that thread.
+- Otherwise, a `<thread>` that is the `ts` of a message in that channel or DM goes to that message's thread. A Slack thread on a later part of a [split message](#long-messages) has that part's `ts`, so XMPP messages with it stay in that thread.
+- Otherwise, a `<thread>` that is the XMPP ID of a bridged message in that room or direct conversation goes to that message's Slack thread: the thread it is a reply in, or else one under it. The ID may be the room's `<stanza-id>` or the message's own `id`, for messages that came from Slack or from XMPP; the `<origin-id>` works too where the bridge keeps it (see [Message IDs](#message-ids)): for every message from Slack and every direct message, and for a room message from XMPP whose `<origin-id>` is its `id` or that has no `id`.
 - Files follow the same rules, so a file sent as a reply is uploaded into the thread.
 - Anything else goes to the channel. A reply to a message the bridge doesn't know keeps its quote, so its context isn't lost.
-- The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, reply to it with XEP-0461.
+- The `<thread>` of a message from XMPP is the sender's own; the bridge does not tell XMPP the Slack `ts` it got. To start a Slack thread under a message from XMPP, a bot can send that message's room `<stanza-id>` (or, in a direct message, its `id`) as the `<thread>`, or reply to it with XEP-0461.
 
 ## Reactions
 
 Reactions go both ways as [XEP-0444](https://xmpp.org/extensions/xep-0444.html) reactions, on messages the bridge has an ID pair for (see [Message IDs](#message-ids)). Reactions on any other message stay on their side.
 
-- Slack to XMPP: when a Slack person adds or removes a reaction, their puppet sends their whole current set of reactions on that message, read back with `reactions.get`. The room message is named by its room `<stanza-id>`, as XEP-0444 asks for in group chats.
+- Slack to XMPP: when a Slack person adds or removes a reaction, their puppet sends their whole current set of reactions on that message, read back with `reactions.get`. The room message is named by its room `<stanza-id>`, as XEP-0444 asks for in group chats. In direct messages it is named by its own `id`, the one it was relayed with, and the reactions go as a chat message to the person's partner in that conversation.
 - Slack emoji become Unicode emoji, skin tones included. Custom Slack emoji have no Unicode form, and XEP-0444 reactions must be emoji, so they are left out of the set. A set of only custom emoji is sent as an empty set.
-- XMPP to Slack: the bot adds and removes Slack reactions as each XMPP sender changes their set. Slack shows them all as the bot's, so an emoji several XMPP senders chose shows once, and the bot only removes it when none of them still has it. Senders are told apart by the room's occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)), else their real JID, else their nick.
+- XMPP to Slack: the bot adds and removes Slack reactions as each XMPP sender changes their set. Slack shows them all as the bot's, so an emoji several XMPP senders chose shows once, and the bot only removes it when none of them still has it. Senders are told apart by the room's occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)), else their real JID, else their nick. In direct messages they name the message by its `id` or `<origin-id>`.
 - Emoji with no Slack name, and anything that is not one emoji, are skipped and logged.
-- Reactions in room history are skipped, as are reactions to a message's own `id` instead of its room ID.
+- In rooms, reactions in room history are skipped, as are reactions to a message's own `id` instead of its room ID.
 - The bridge keeps each XMPP sender's set in memory for the last 5,000 messages reacted to. After a restart, a sender who only takes back a reaction they gave earlier leaves the bot's reaction on Slack.
 
 ## Edits and deletes
@@ -333,13 +338,14 @@ Slack to XMPP:
 
 - An edit becomes a [XEP-0308](https://xmpp.org/extensions/xep-0308.html) correction from the author's puppet. Its `<replace>` names the original message's own `id`, as XEP-0308 asks, also for every later edit. The new text goes through the same mentions, formatting and thread conversion as a new message, so a corrected thread reply keeps its `<thread>` and reply quote.
 - A Slack change that is no edit, such as a link preview or a new reply count, is skipped. Bot posts count as edited whenever their text changes.
-- A delete becomes a [XEP-0424](https://xmpp.org/extensions/xep-0424.html) retraction from the author's puppet, naming the room's `<stanza-id>`, as XEP-0424 asks for in group chats. It carries a fallback body for clients without retractions. A thread's first message deleted under its replies, which Slack keeps as "This message was deleted.", is retracted too.
+- A delete becomes a [XEP-0424](https://xmpp.org/extensions/xep-0424.html) retraction from the author's puppet, naming the room's `<stanza-id>`, as XEP-0424 asks for in group chats. In direct messages it names the message's own `id`. It carries a fallback body for clients without retractions. A thread's first message deleted under its replies, which Slack keeps as "This message was deleted.", is retracted too.
 - Only the paired room message is corrected or retracted. For a Slack message with text and files, that is the text; the files stay. A message that was only files can be retracted, but not corrected.
 
 XMPP to Slack:
 
 - A correction updates the bot's Slack post with `chat.update`, through the same mentions and formatting conversion. It must come from the sender of the original: the same nick, and the same occupant ID ([XEP-0421](https://xmpp.org/extensions/xep-0421.html)) or else real JID when the room gives one. Corrections from anyone else are skipped and logged.
 - A retraction by the original sender deletes the bot's Slack post with `chat.delete`. It may name the room's `<stanza-id>` or, as older clients do, the message's own `id`.
+- In direct messages the sender is the bare address, so a correction or retraction must come from the address that sent the original. Only messages that came from XMPP can be corrected or retracted from XMPP; a Slack person's own DM messages stay.
 - A message posted as several Slack messages (see [Long messages](#long-messages)) is corrected part by part. A longer correction posts the parts it now needs after them, and a shorter one deletes the parts it no longer needs. A retraction deletes every part.
 - A moderator retraction ([XEP-0425](https://xmpp.org/extensions/xep-0425.html)), which the room sends from its own address, deletes the bot's Slack post too. Slack only lets the bot delete its own posts, so moderating a message that came from Slack leaves it on Slack.
 - Corrected file messages are skipped.

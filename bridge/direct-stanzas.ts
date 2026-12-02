@@ -1,21 +1,40 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
+import { RETRACTIONS, readCorrectedId } from './edits.js';
 import { OOB, readOobUrl } from './file-stanzas.js';
 import type { XmppMention } from './mentions.js';
 import { REFERENCES } from './muc-stanzas.js';
+import { readReactions } from './reactions.js';
 import { readMentions } from './relay.js';
+import { originId, STANZA_IDS } from './stanza-ids.js';
+import { type RoomReply, readReply, readThread } from './threads.js';
 
 const STANZA_ERRORS = 'urn:ietf:params:xml:ns:xmpp-stanzas';
 
-export type DirectMessage = {
+export type DirectAddressing = {
   id?: string;
   from: string;
   to: string;
   localpart: string;
+};
+
+export type DirectMessage = DirectAddressing & {
+  kind: 'message';
   body: string;
   mentions: XmppMention[];
+  messageId?: string;
+  originId?: string;
+  replaces?: string;
   oobUrl?: string;
+  thread?: string;
+  reply?: RoomReply;
 };
+
+export type DirectRetraction = DirectAddressing & { kind: 'retraction'; retracts: string };
+
+export type DirectReactions = DirectAddressing & { kind: 'reactions'; messageId: string; reactions: string[] };
+
+export type DirectStanza = DirectMessage | DirectRetraction | DirectReactions;
 
 export type DirectMessageRefusal =
   | 'item-not-found'
@@ -30,7 +49,7 @@ const REFUSAL_TYPES: Record<DirectMessageRefusal, string> = {
   'feature-not-implemented': 'cancel',
 };
 
-export const readDirectMessage = (stanza: Element, domain: string): DirectMessage | null => {
+const readAddressing = (stanza: Element, domain: string): DirectAddressing | null => {
   if (!stanza.is('message') || stanza.attrs.type !== 'chat') {
     return null;
   }
@@ -41,27 +60,63 @@ export const readDirectMessage = (stanza: Element, domain: string): DirectMessag
   if (!from || at <= 0 || bareTo.slice(at + 1) !== domain) {
     return null;
   }
+  const id = stanza.attrs.id === undefined ? undefined : String(stanza.attrs.id);
+  return { ...(id === undefined ? {} : { id }), from, to, localpart: bareTo.slice(0, at) };
+};
+
+const readOriginId = (stanza: Element): string | undefined => {
+  const id = stanza.getChild('origin-id', STANZA_IDS)?.attrs.id;
+  return id ? String(id) : undefined;
+};
+
+export const readDirectStanza = (stanza: Element, domain: string): DirectStanza | null => {
+  const addressing = readAddressing(stanza, domain);
+  if (!addressing) {
+    return null;
+  }
+  const retracts = stanza.getChild('retract', RETRACTIONS)?.attrs.id;
+  if (retracts) {
+    return { ...addressing, kind: 'retraction', retracts: String(retracts) };
+  }
+  const reactions = readReactions(stanza);
+  if (reactions) {
+    return { ...addressing, kind: 'reactions', ...reactions };
+  }
   const body = stanza.getChildText('body') ?? '';
   const oobUrl = readOobUrl(stanza);
   if (!body.trim() && !oobUrl) {
     return null;
   }
-  const id = stanza.attrs.id === undefined ? undefined : String(stanza.attrs.id);
+  const origin = readOriginId(stanza);
+  const messageId = addressing.id || origin;
+  const replaces = readCorrectedId(stanza);
+  const thread = readThread(stanza);
+  const reply = readReply(stanza, body);
   return {
-    id,
-    from,
-    to,
-    localpart: bareTo.slice(0, at),
+    ...addressing,
+    kind: 'message',
     body,
     mentions: readMentions(stanza),
+    ...(messageId ? { messageId } : {}),
+    ...(origin || messageId ? { originId: origin ?? messageId } : {}),
+    ...(replaces ? { replaces } : {}),
     ...(oobUrl ? { oobUrl } : {}),
+    ...(thread ? { thread } : {}),
+    ...(reply ? { reply } : {}),
   };
 };
 
-export const chatMessage = (from: string, to: string, body: string, mentions: XmppMention[] = []): Element =>
+export const chatMessage = (
+  from: string,
+  to: string,
+  body: string,
+  mentions: XmppMention[] = [],
+  id?: string,
+  extra: Element[] = [],
+): Element =>
   xml(
     'message',
-    { from, to, type: 'chat' },
+    { from, to, type: 'chat', ...(id ? { id } : {}) },
     xml('body', {}, body),
     ...mentions.map(({ begin, end, jid }) =>
       xml('reference', {
@@ -72,12 +127,21 @@ export const chatMessage = (from: string, to: string, body: string, mentions: Xm
         uri: `xmpp:${jid}`,
       }),
     ),
+    ...(id ? [originId(id)] : []),
+    ...extra,
   );
 
-export const chatFileMessage = (from: string, to: string, url: string): Element =>
-  xml('message', { from, to, type: 'chat' }, xml('body', {}, url), xml('x', { xmlns: OOB }, xml('url', {}, url)));
+export const chatFileMessage = (from: string, to: string, url: string, id?: string, extra: Element[] = []): Element =>
+  xml(
+    'message',
+    { from, to, type: 'chat', ...(id ? { id } : {}) },
+    xml('body', {}, url),
+    xml('x', { xmlns: OOB }, xml('url', {}, url)),
+    ...(id ? [originId(id)] : []),
+    ...extra,
+  );
 
-export const refusal = (message: DirectMessage, condition: DirectMessageRefusal, text?: string): Element =>
+export const refusal = (message: DirectAddressing, condition: DirectMessageRefusal, text?: string): Element =>
   xml(
     'message',
     { from: message.to, to: message.from, type: 'error', ...(message.id === undefined ? {} : { id: message.id }) },

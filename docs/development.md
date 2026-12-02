@@ -19,7 +19,9 @@
 - `bridge/slack-files.ts`, `bridge/http-upload.ts` and `bridge/file-stanzas.ts`: Slack files to XMPP HTTP File Upload.
 - `bridge/xmpp-files.ts`: XMPP file links to Slack uploads.
 - `bridge/downloads.ts`: size-capped downloads.
-- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages and their files, their stanzas and refusals, and who each Slack person last talked to.
+- `bridge/direct-messages.ts`, `bridge/direct-stanzas.ts` and `bridge/direct-partners.ts`: direct messages and their files, threads, edits, deletes and reactions, their stanzas and refusals, and who each Slack person last talked to.
+- `bridge/direct-conversations.ts`: the message-ID map key of each direct conversation.
+- `listeners/direct-messages/relay-to-slack.ts`: direct messages, corrections, retractions and reactions from XMPP to Slack, through the room relays.
 - `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
 - `bridge/threads.ts`: threads and replies in both directions.
 - `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
@@ -36,7 +38,7 @@
 - `bridge/markdown.ts` and `bridge/xmpp-format.ts`: reading and writing Markdown on the XMPP side, and the `SLACKJAW_XMPP_FORMAT` setting.
 - `listeners/messages/relay-to-xmpp.ts`: the Slack message listener.
 - `listeners/channels/index.ts`: Slack channel events.
-- `listeners/direct-messages/index.ts`: Slack DMs to slackjaw.
+- `listeners/direct-messages/index.ts`: Slack DMs to slackjaw, their edits, deletes and reactions.
 - `bridge/address-commands.ts` and `listeners/commands/`: the configured slash commands for XMPP addresses.
 - `bridge/bot-access.ts` and `bridge/bot-store.ts`: which bots may read which bridged rooms, their room memberships and invites, and `bots.json`.
 - `bridge/bot-accounts.ts`, `bridge/xmpp-admin-api.ts` and `bridge/bot-avatars.ts`: creating, resetting and deleting bot accounts through ejabberd's HTTP API, and their avatars.

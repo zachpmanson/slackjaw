@@ -40,10 +40,7 @@ export const replyQuote = (root: ThreadRoot): string => {
   return `> ${root.nick}: ${start}\n`;
 };
 
-export const withReply = (
-  text: ThreadedText,
-  reply: { room: string; stanzaId: string; root: ThreadRoot },
-): ThreadedText => {
+export const withReply = (text: ThreadedText, reply: { to: string; id: string; root: ThreadRoot }): ThreadedText => {
   const quote = replyQuote(reply.root);
   const shift = codePoints(quote).length;
   return {
@@ -51,7 +48,7 @@ export const withReply = (
     mentions: text.mentions.map(({ begin, end, jid }) => ({ begin: begin + shift, end: end + shift, jid })),
     extra: [
       ...text.extra,
-      xml('reply', { xmlns: REPLIES, to: `${reply.room}/${reply.root.nick}`, id: reply.stanzaId }),
+      xml('reply', { xmlns: REPLIES, to: reply.to, id: reply.id }),
       xml('fallback', { xmlns: FALLBACKS, for: REPLIES }, xml('body', { start: '0', end: String(shift) })),
     ],
   };
@@ -108,7 +105,7 @@ export const withoutRanges = (
 };
 
 export type SlackThreadLookup = {
-  messageIds: Pick<MessageIds, 'bySlack' | 'byStanzaId'>;
+  messageIds: Pick<MessageIds, 'bySlack' | 'byStanzaId' | 'byOriginId'>;
   rootInSlack: (channel: string, ts: string) => Promise<string | undefined>;
 };
 
@@ -133,15 +130,22 @@ export const slackThreadFor = async (
     };
   }
   const unchanged = { body: message.body, mentions: message.mentions };
-  if (!message.thread || !SLACK_TS.test(message.thread)) {
+  if (!message.thread) {
     return unchanged;
   }
-  const known = messageIds.bySlack(channel, message.thread);
-  if (known) {
-    return { threadTs: known.threadTs ?? message.thread, ...unchanged };
+  if (SLACK_TS.test(message.thread)) {
+    const known = messageIds.bySlack(channel, message.thread);
+    if (known) {
+      return { threadTs: known.threadTs ?? message.thread, ...unchanged };
+    }
+    const threadTs = await rootInSlack(channel, message.thread).catch(() => undefined);
+    if (threadTs) {
+      return { threadTs, ...unchanged };
+    }
   }
-  const threadTs = await rootInSlack(channel, message.thread).catch(() => undefined);
-  return threadTs ? { threadTs, ...unchanged } : unchanged;
+  const tagged =
+    messageIds.byStanzaId(message.room, message.thread) ?? messageIds.byOriginId(message.room, message.thread);
+  return tagged && tagged.channel === channel ? { threadTs: tagged.threadTs ?? tagged.ts, ...unchanged } : unchanged;
 };
 
 export class ThreadRoots {

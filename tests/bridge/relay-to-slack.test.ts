@@ -66,7 +66,8 @@ const setUp = (
       byOriginId: (room, originId) =>
         recorded.find((message) => message.room === room && message.originId === originId),
       bySlack: () => undefined,
-      byStanzaId: () => undefined,
+      byStanzaId: (room, stanzaId) =>
+        recorded.find((message) => message.room === room && message.stanzaId === stanzaId),
     },
     rootInSlack: async () => undefined,
     deleteMessage: async (channel, ts) => {
@@ -304,6 +305,29 @@ describe('relayToSlack with a long message', () => {
     });
     assert.equal(posts.length, 2);
     assert.ok(posts.every((post) => post.thread_ts === '1796110000.000100'));
+  });
+
+  it('posts a message whose thread is the XMPP id of a bridged room message into that message’s thread', async () => {
+    const { posts, recorded, relay } = setUp();
+    recorded.push(
+      { room: ROOM, stanzaId: 'room-1', originId: 'slack-origin', channel: 'C1', ts: '1796110000.000100' },
+      {
+        room: ROOM,
+        stanzaId: 'room-2',
+        originId: 'xmpp-id',
+        sender: 'bob',
+        channel: 'C1',
+        ts: '1796110000.000300',
+        threadTs: '1796110000.000100',
+      },
+    );
+    for (const thread of ['room-1', 'slack-origin', 'room-2', 'xmpp-id', 'unknown']) {
+      await relay({ room: ROOM, nick: 'ann', body: thread, mentions: [], thread });
+    }
+    assert.deepEqual(
+      posts.map((post) => post.thread_ts),
+      ['1796110000.000100', '1796110000.000100', '1796110000.000100', '1796110000.000100', undefined],
+    );
   });
 
   it('marks only the first part of a caught-up message with when it was sent', async () => {

@@ -21,12 +21,36 @@ export type SlackChange = {
   deleted_ts?: string;
 };
 
+export type SlackChangeAction =
+  | { kind: 'retract'; ts: string; author: SlackMessage }
+  | { kind: 'correct'; message: SlackMessage; text: string };
+
 const CHANGE_SUBTYPES = new Set(['message_changed', 'message_deleted']);
 
 export const isSlackChange = (message: { subtype?: string }): boolean => CHANGE_SUBTYPES.has(message.subtype ?? '');
 
 const isEdit = (current: ChangedMessage, previous: ChangedMessage | undefined): boolean =>
   current.edited?.ts !== previous?.edited?.ts || (!!current.bot_id && !current.edited);
+
+export const readSlackChange = (change: SlackChange): SlackChangeAction | undefined => {
+  const { channel, message: current, previous_message: previous } = change;
+  if (change.subtype === 'message_deleted' || current?.subtype === 'tombstone') {
+    const ts = change.subtype === 'message_deleted' ? (change.deleted_ts ?? previous?.ts) : current?.ts;
+    if (!ts || !previous || previous.subtype === 'tombstone') {
+      return undefined;
+    }
+    return { kind: 'retract', ts, author: { ...previous, channel } };
+  }
+  if (!current) {
+    return undefined;
+  }
+  const message = { ...current, channel };
+  const text = slackMessageText(message);
+  if (!isEdit(current, previous) || !text || text === slackMessageText({ ...previous })) {
+    return undefined;
+  }
+  return { kind: 'correct', message, text };
+};
 
 export const relaySlackChange = (relayContext: RelayContext, client: SlackClient, logger: BridgeLogger) => {
   const { bridges, puppets, messageIds, own } = relayContext;
@@ -47,25 +71,19 @@ export const relaySlackChange = (relayContext: RelayContext, client: SlackClient
     return relayed && relayed.room === room && !relayed.sender ? relayed : undefined;
   };
 
-  const retract = async (room: string, channel: string, deletedTs: string | undefined, previous?: ChangedMessage) => {
-    const relayed = bridgedFromSlack(room, channel, deletedTs);
-    const alreadyGone = previous?.subtype === 'tombstone';
-    const author = relayed && previous && !alreadyGone && authorOf({ ...previous, channel });
+  const retract = async (room: string, ts: string, previous: SlackMessage) => {
+    const relayed = bridgedFromSlack(room, previous.channel, ts);
+    const author = relayed && authorOf(previous);
     if (!relayed || !author) {
       return;
     }
     await puppets.speak(room, await author, RETRACTION_FALLBACK, [], retractionOf(relayed.stanzaId));
   };
 
-  const correct = async (room: string, channel: string, current: ChangedMessage, previous?: ChangedMessage) => {
-    const relayed = bridgedFromSlack(room, channel, current.ts);
-    const edited = { ...current, channel };
-    const text = slackMessageText(edited);
-    if (!relayed?.originId || !isEdit(current, previous) || !text || text === slackMessageText({ ...previous })) {
-      return;
-    }
-    const author = authorOf(edited);
-    if (!author) {
+  const correct = async (room: string, edited: SlackMessage, text: string) => {
+    const relayed = bridgedFromSlack(room, edited.channel, edited.ts);
+    const author = relayed?.originId ? authorOf(edited) : undefined;
+    if (!relayed?.originId || !author) {
       return;
     }
     const sender = await author;
@@ -79,16 +97,15 @@ export const relaySlackChange = (relayContext: RelayContext, client: SlackClient
 
   return async (change: SlackChange): Promise<void> => {
     const room = bridges.roomFor(change.channel);
-    if (!room) {
+    const action = room ? readSlackChange(change) : undefined;
+    if (!room || !action) {
       return;
     }
     try {
-      if (change.subtype === 'message_deleted') {
-        await retract(room, change.channel, change.deleted_ts ?? change.previous_message?.ts, change.previous_message);
-      } else if (change.message?.subtype === 'tombstone') {
-        await retract(room, change.channel, change.message.ts, change.previous_message);
-      } else if (change.message) {
-        await correct(room, change.channel, change.message, change.previous_message);
+      if (action.kind === 'retract') {
+        await retract(room, action.ts, action.author);
+      } else {
+        await correct(room, action.message, action.text);
       }
     } catch (error) {
       logger.error(`Unable to relay a Slack ${change.subtype} from ${change.channel} to XMPP`, error);

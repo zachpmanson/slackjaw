@@ -61,7 +61,7 @@ describe('withReply', () => {
   it('adds the quote, the reply and its fallback, in code points', () => {
     const reply = withReply(
       { body: 'yes @Bob', mentions: [{ begin: 4, end: 8, jid: 'bob@example.org' }], extra: [threadElement(ROOT_TS)] },
-      { room: ROOM, stanzaId: 'root-id', root: { nick: 'Alice 🎉', text: 'lunch? 🍕' } },
+      { to: `${ROOM}/Alice 🎉`, id: 'root-id', root: { nick: 'Alice 🎉', text: 'lunch? 🍕' } },
     );
     const quote = '> Alice 🎉: lunch? 🍕\n';
     assert.equal(reply.body, `${quote}yes @Bob`);
@@ -157,6 +157,8 @@ const lookup = (pairs: RelayedMessage[], slackRoots: Record<string, string> = {}
       bySlack: (channel: string, ts: string) => pairs.find((known) => known.channel === channel && known.ts === ts),
       byStanzaId: (room: string, stanzaId: string) =>
         pairs.find((known) => known.room === room && known.stanzaId === stanzaId),
+      byOriginId: (room: string, originId: string) =>
+        pairs.find((known) => known.room === room && known.originId === originId),
     },
     rootInSlack: async (_channel: string, ts: string) => {
       asked.push(ts);
@@ -241,6 +243,41 @@ describe('slackThreadFor', () => {
     assert.equal((await slackThreadFor({ ...body, thread: '1600000000.000100' }, 'C1', known)).threadTs, undefined);
     assert.equal((await slackThreadFor({ ...body, thread: 'a1b2-c3' }, 'C1', known)).threadTs, undefined);
     assert.deepEqual(known.asked, [REPLY_TS, '1600000000.000100']);
+  });
+
+  it('posts a message whose thread is a bridged message’s XMPP id in that message’s thread', async () => {
+    const known = lookup([
+      { ...pair('root-stanza', ROOT_TS), originId: 'root-origin' },
+      { ...pair('reply-stanza', REPLY_TS, ROOT_TS), originId: 'reply-origin' },
+    ]);
+    const body = { room: ROOM, body: 'yes', mentions: [] };
+    for (const thread of ['root-stanza', 'root-origin', 'reply-stanza', 'reply-origin']) {
+      assert.equal((await slackThreadFor({ ...body, thread }, 'C1', known)).threadTs, ROOT_TS, thread);
+    }
+    assert.deepEqual(known.asked, []);
+  });
+
+  it('prefers a reply, then a Slack ts, to a thread that names an XMPP id', async () => {
+    const OTHER_TS = '1700000000.000900';
+    const known = lookup([pair('root-id', ROOT_TS), pair(OTHER_TS, REPLY_TS), pair('other', OTHER_TS)]);
+    const body = { room: ROOM, body: QUOTED, mentions: [] };
+    const reply = { id: 'root-id', fallback: [QUOTE] };
+    assert.equal((await slackThreadFor({ ...body, thread: 'other', reply }, 'C1', known)).threadTs, ROOT_TS);
+    assert.equal((await slackThreadFor({ ...body, thread: OTHER_TS }, 'C1', known)).threadTs, OTHER_TS);
+  });
+
+  it('falls back to an XMPP id when a ts-like thread is unknown to Slack', async () => {
+    const ID_LIKE_TS = '1600000000.000100';
+    const known = lookup([pair(ID_LIKE_TS, ROOT_TS)]);
+    const result = await slackThreadFor({ room: ROOM, body: 'yes', mentions: [], thread: ID_LIKE_TS }, 'C1', known);
+    assert.equal(result.threadTs, ROOT_TS);
+  });
+
+  it('keeps a thread naming an XMPP id of another room or channel at the top level', async () => {
+    const known = lookup([pair('root-id', ROOT_TS, undefined, 'C2'), { ...pair('elsewhere', ROOT_TS), room: 'x@y' }]);
+    const body = { room: ROOM, body: 'yes', mentions: [] };
+    assert.equal((await slackThreadFor({ ...body, thread: 'root-id' }, 'C1', known)).threadTs, undefined);
+    assert.equal((await slackThreadFor({ ...body, thread: 'elsewhere' }, 'C1', known)).threadTs, undefined);
   });
 
   it('posts a message without thread or reply to the channel', async () => {

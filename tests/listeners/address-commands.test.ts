@@ -112,23 +112,20 @@ const setUp = (xmppPeople: Record<string, string> = {}, failPosting = false) => 
   const directMessages = new DirectMessages({
     domain: DOMAIN,
     allowedDomains: new Set(['chat.example.org']),
-    people: {} as Pick<SlackPeople, 'find' | 'byJid'>,
+    people: {} as Pick<SlackPeople, 'find'>,
     partners: { partnerOf: () => undefined, remember: async () => {} },
-    slack: { openDm: async () => BOT_DM, post: async () => {} },
+    slack: { openDm: async () => BOT_DM, threadRoot: async () => undefined },
+    toSlack: {
+      relay: async () => assert.fail('relayed to Slack'),
+      retract: async () => assert.fail('retracted in Slack'),
+      react: async () => assert.fail('reacted in Slack'),
+    },
+    messageIds: { record: async () => {}, bySlack: () => undefined },
     xmpp: {
       send: async (stanza) => {
         events.push('xmpp');
         stanzas.push(stanza);
       },
-    },
-    fileUploads: {
-      files: {
-        getUploadURLExternal: async () => assert.fail('uploaded'),
-        completeUploadExternal: async () => assert.fail('uploaded'),
-        info: async () => assert.fail('looked up'),
-      },
-      urlHosts: new Set(),
-      maxBytes: 1024,
     },
     fileSharing: {
       maxBytes: 1024,

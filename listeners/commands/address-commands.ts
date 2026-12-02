@@ -102,8 +102,15 @@ const sayDirectly = async (
     context.relay.mentions.format,
   );
   const dm = await context.openDm(command.user_id);
-  await client.chat.postMessage({ channel: dm, text: `${target.address}: ${text}`, ...asSlackUser(sender) });
-  await context.directMessages.fromSlack(sender, target.address, body, mentions);
+  const posted = await client.chat.postMessage({
+    channel: dm,
+    text: `${target.address}: ${text}`,
+    ...asSlackUser(sender),
+  });
+  await context.directMessages.fromSlack(sender, target.address, body, mentions, [], {
+    channel: dm,
+    ...(posted.ts ? { ts: posted.ts } : {}),
+  });
   if (command.channel_id !== dm) {
     await respond({
       response_type: 'ephemeral',
