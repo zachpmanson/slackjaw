@@ -65,6 +65,7 @@
 | `SLACKJAW_BOT_ADMINS`          | Optional. `U0123,U0456`; Slack users besides workspace admins and owners who manage bots         |
 | `XMPP_ROOM_MEMBER_DOMAINS`     | Optional. `bots.example.org`; further domains bots may be on                                     |
 | `XMPP_ROOM_MEMBERS`            | Optional. `pingbot@chat.example.org`; bots with access to every bridged channel                  |
+| `SLACKJAW_BOT_FEED`            | Optional. `/run/slackjaw-bot-feed/bots.json`; publishes the bots' names ([format](features.md#xmpp-bots))     |
 
 ## Slash commands for XMPP addresses
 

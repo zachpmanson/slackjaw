@@ -113,12 +113,12 @@ export const findBotSender = async (client: SlackClient, message: SlackMessage):
 };
 
 export const findOwnIdentity = async (client: SlackClient): Promise<OwnSlackIdentity> => {
-  const { user_id: userId, bot_id: botId } = await client.auth.test();
+  const { user_id: userId, bot_id: botId, team_id: teamId } = await client.auth.test();
   if (!userId) {
     throw new Error('Slack auth.test returned no bot user');
   }
   const appId = botId ? (await settled(findBot(client, botId)))?.appId : undefined;
-  return { userId, botId, appId };
+  return { userId, botId, appId, teamId };
 };
 
 export const findChannelName = async (client: SlackClient, channelId: string): Promise<string | undefined> => {
