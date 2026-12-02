@@ -24,7 +24,7 @@ type Spoken = { sender: SlackSender; body: string; mentions: XmppMention[] };
 
 const fakeClient = (calls: string[] = []) => ({
   auth: {
-    test: async () => ({ ok: true, user_id: 'U0SLACKJAW', bot_id: 'B0SLACKJAW' }),
+    test: async () => ({ ok: true, user_id: 'U0SLACKJAW', bot_id: 'B0SLACKJAW', team_id: 'T0SLACKJAW' }),
   },
   bots: {
     info: async ({ bot }: { bot: string }) => {
@@ -90,11 +90,12 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
 };
 
 describe('relayToXmpp', () => {
-  it('finds its own user, bot and app at startup', async () => {
+  it('finds its own user, bot, app and team at startup', async () => {
     assert.deepEqual(await findOwnIdentity(fakeClient() as never), {
       userId: 'U0SLACKJAW',
       botId: 'B0SLACKJAW',
       appId: 'A0SLACKJAW',
+      teamId: 'T0SLACKJAW',
     });
   });
 

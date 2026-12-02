@@ -33,6 +33,7 @@ export type OwnSlackIdentity = {
   userId: string;
   botId?: string;
   appId?: string;
+  teamId?: string;
 };
 
 export type RoomMessage = {

@@ -4,7 +4,8 @@ import { Avatars, fetchImage, puppetProfile } from './bridge/avatars.js';
 import { BotAccess } from './bridge/bot-access.js';
 import { BotAccounts } from './bridge/bot-accounts.js';
 import { MAX_BOT_AVATAR_BYTES } from './bridge/bot-avatars.js';
-import { loadBotState } from './bridge/bot-store.js';
+import { createBotFeed } from './bridge/bot-feed.js';
+import { type BotState, loadBotState } from './bridge/bot-store.js';
 import { Bridges } from './bridge/bridges.js';
 import { CatchUp } from './bridge/catch-up.js';
 import { readBridgeConfig } from './bridge/config.js';
@@ -92,10 +93,19 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         void botAccess.madePrivate(channelId);
       },
     });
+    const saveBots = createStateWriter<BotState>(config.botsFile);
+    const botFeedPath = process.env.SLACKJAW_BOT_FEED;
+    const writeBotFeed = botFeedPath ? createBotFeed(botFeedPath, own.teamId) : undefined;
+    const publishBots = async (bots: BotState) => {
+      await writeBotFeed?.(bots).catch((error) => app.logger.warn('Unable to write the bot feed', error));
+    };
     const botAccess = new BotAccess(botState, {
       rooms,
       bridges,
-      save: createStateWriter(config.botsFile),
+      save: async (bots) => {
+        await saveBots(bots);
+        await publishBots(bots);
+      },
       notify: async (channel, text) => {
         await app.client.chat.postMessage({
           channel,
@@ -115,6 +125,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       }
     }
     await feed?.invalidate();
+    await publishBots(botState);
     const avatars = new Avatars(fetchImage, app.logger);
     const puppets = new Puppets(
       rooms,
