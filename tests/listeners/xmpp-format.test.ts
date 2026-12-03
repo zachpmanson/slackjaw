@@ -85,9 +85,6 @@ const speakFromSlack = async (format: XmppFormat | undefined) => {
         user: user === 'U2' ? { name: 'alice', profile: {} } : { name: 'zach', profile: {} },
       }),
     },
-    conversations: {
-      replies: async ({ ts }: { ts: string }) => ({ messages: [{ ts, user: 'U2', text: 'Where shall we *eat*?' }] }),
-    },
   };
   await listener({
     message: { channel: 'C1', user: 'U1', text: '*pizza* for <@U2>', ts: '1700000000.000300', thread_ts: ROOT_TS },
@@ -104,15 +101,12 @@ describe('SLACKJAW_XMPP_FORMAT', () => {
     assert.equal((await postFromRoom(undefined))?.text, '**pizza** for <@U1>');
   });
 
-  it('writes Slack messages and the quote of their thread root as Markdown', async () => {
-    const quote = '> Alice: Where shall we **eat**?\n';
+  it('writes Slack thread replies as Markdown, without quoting their thread root', async () => {
     assert.deepEqual(await speakFromSlack('markdown'), {
-      body: `${quote}**pizza** for @Alice`,
-      mentions: [
-        { begin: Array.from(quote).length + 14, end: Array.from(quote).length + 20, jid: 'alice@user.example.org' },
-      ],
+      body: '**pizza** for @Alice',
+      mentions: [{ begin: 14, end: 20, jid: 'alice@user.example.org' }],
     });
-    assert.equal((await speakFromSlack(undefined))?.body, '> Alice: Where shall we *eat*?\n*pizza* for @Alice');
+    assert.equal((await speakFromSlack(undefined))?.body, '*pizza* for @Alice');
   });
 
   it('writes direct messages as Markdown', async () => {

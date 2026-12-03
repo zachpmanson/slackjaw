@@ -8,7 +8,6 @@ import type { UploadedFile } from '../../bridge/http-upload.js';
 import { emptyMessageIdState, MessageIds } from '../../bridge/message-ids.js';
 import type { SlackSender } from '../../bridge/puppets.js';
 import type { SlackPost, SlackUpdate } from '../../bridge/relay-to-slack.js';
-import type { ThreadRoot } from '../../bridge/threads.js';
 import { directRelaysToSlack } from '../../listeners/direct-messages/relay-to-slack.js';
 import type { ReactionsToSlack } from '../../listeners/reactions/relay-to-slack.js';
 
@@ -30,15 +29,7 @@ const FILE_TS = '1800000099.000100';
 
 const slackTs = (n: number) => `1800000000.${String(n).padStart(6, '0')}`;
 
-const setup = ({
-  failPost = false,
-  messageLength,
-  roots = {},
-}: {
-  failPost?: boolean;
-  messageLength?: number;
-  roots?: Record<string, ThreadRoot>;
-} = {}) => {
+const setup = ({ failPost = false, messageLength }: { failPost?: boolean; messageLength?: number } = {}) => {
   const posts: string[] = [];
   const slackPosts: SlackPost[] = [];
   const updates: SlackUpdate[] = [];
@@ -71,10 +62,7 @@ const setup = ({
         partners.set(userId, jid);
       },
     },
-    slack: {
-      openDm: async (userId) => `D-${userId}`,
-      threadRoot: async (_channel, ts) => roots[ts],
-    },
+    slack: { openDm: async (userId) => `D-${userId}` },
     toSlack: directRelaysToSlack({
       client,
       people: { byJid: () => new Map([[`alice@${DOMAIN}`, 'U1']]) },
@@ -604,47 +592,39 @@ describe('direct message threads from Slack', () => {
     });
   });
 
-  it('makes a thread reply to a message from XMPP a reply to it, with a quote and fallback', async () => {
-    const dm = setup({ roots: { [slackTs(1)]: { nick: ZACH, text: 'lunch?' } } });
+  const onlyThread = (stanza: Element) =>
+    assert.equal(
+      stanza.getChild('reply', 'urn:xmpp:reply:0') ?? stanza.getChild('fallback', 'urn:xmpp:fallback:0'),
+      undefined,
+    );
+
+  it('sends a thread reply to a message from XMPP with only its thread, unquoted', async () => {
+    const dm = setup();
     await dm.directMessages.fromXmpp(chatTo(`alice@${DOMAIN}`, 'lunch?'));
     await fromSlackIn(dm, 'yes', { ts: REPLY_TS, thread_ts: slackTs(1) });
     const reply = dm.sent[0];
-    const quote = `> ${ZACH}: lunch?\n`;
-    assert.equal(reply.getChildText('body'), `${quote}yes`);
+    assert.equal(reply.getChildText('body'), 'yes');
     assert.equal(reply.getChildText('thread'), slackTs(1));
-    assert.deepEqual(reply.getChild('reply', 'urn:xmpp:reply:0')?.attrs, {
-      xmlns: 'urn:xmpp:reply:0',
-      to: ZACH,
-      id: 'm1',
-    });
-    assert.deepEqual(reply.getChild('fallback', 'urn:xmpp:fallback:0')?.getChild('body')?.attrs, {
-      start: '0',
-      end: String(Array.from(quote).length),
-    });
+    onlyThread(reply);
     assert.equal(dm.messageIds.bySlack(DM, REPLY_TS)?.threadTs, slackTs(1));
   });
 
-  it('quotes the person’s own root from memory when replying under it', async () => {
+  it('sends a reply under the person’s own root with only its thread, unquoted', async () => {
     const dm = setup();
     await fromSlackIn(dm, 'lunch?', { ts: ROOT_TS }, ZACH);
     await fromSlackIn(dm, 'or dinner?', { ts: REPLY_TS, thread_ts: ROOT_TS });
     const reply = dm.sent[1];
-    assert.equal(reply.getChildText('body'), '> Alice: lunch?\nor dinner?');
-    assert.deepEqual(reply.getChild('reply', 'urn:xmpp:reply:0')?.attrs, {
-      xmlns: 'urn:xmpp:reply:0',
-      to: `alice@${DOMAIN}`,
-      id: String(dm.sent[0].attrs.id),
-    });
+    assert.equal(reply.getChildText('body'), 'or dinner?');
+    assert.equal(reply.getChildText('thread'), ROOT_TS);
+    onlyThread(reply);
   });
 
   it('sends only the thread when the root belongs to another conversation or is unknown', async () => {
-    const dm = setup({ roots: { [slackTs(1)]: { nick: OPS, text: 'hi' } } });
+    const dm = setup();
     await dm.directMessages.fromXmpp(chatTo(`alice@${DOMAIN}`, 'hi', `${OPS}/desk`, 'ops-1'));
     await fromSlackIn(dm, 'yes', { ts: REPLY_TS, thread_ts: slackTs(1) }, ZACH);
     await fromSlackIn(dm, 'and', { ts: '1700000000.000300', thread_ts: '1600000000.000100' });
-    for (const stanza of dm.sent) {
-      assert.equal(stanza.getChild('reply', 'urn:xmpp:reply:0'), undefined);
-    }
+    dm.sent.forEach(onlyThread);
     assert.deepEqual(
       dm.sent.map((stanza) => [stanza.getChildText('body'), stanza.getChildText('thread')]),
       [

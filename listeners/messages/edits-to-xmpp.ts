@@ -5,8 +5,7 @@ import type { RelayedMessage } from '../../bridge/message-ids.js';
 import { slackMessageText } from '../../bridge/message-text.js';
 import type { SlackSender } from '../../bridge/puppets.js';
 import { isOwnSlackMessage, type SlackMessage } from '../../bridge/relay.js';
-import { ThreadRoots } from '../../bridge/threads.js';
-import { findBotSender, findSender, type RelayContext, rememberRoot, xmppTextFor } from './relay-to-xmpp.js';
+import { findBotSender, findSender, type RelayContext, xmppTextFor } from './relay-to-xmpp.js';
 
 type SlackClient = AllMiddlewareArgs['client'];
 
@@ -54,7 +53,6 @@ export const readSlackChange = (change: SlackChange): SlackChangeAction | undefi
 
 export const relaySlackChange = (relayContext: RelayContext, client: SlackClient, logger: BridgeLogger) => {
   const { bridges, puppets, messageIds, own } = relayContext;
-  const roots = relayContext.roots ?? new ThreadRoots();
 
   const authorOf = (message: SlackMessage): Promise<SlackSender> | undefined => {
     if (isOwnSlackMessage(message, own)) {
@@ -87,12 +85,11 @@ export const relaySlackChange = (relayContext: RelayContext, client: SlackClient
       return;
     }
     const sender = await author;
-    const { plain, threaded } = await xmppTextFor(client, room, text, edited, relayContext, roots);
+    const { threaded } = await xmppTextFor(client, room, text, edited, relayContext);
     await puppets.speak(room, sender, threaded.body, threaded.mentions, [
       ...threaded.extra,
       correctionOf(relayed.originId),
     ]);
-    rememberRoot(roots, puppets, room, sender, edited, plain);
   };
 
   return async (change: SlackChange): Promise<void> => {

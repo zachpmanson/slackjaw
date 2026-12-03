@@ -114,7 +114,7 @@ const setUp = (xmppPeople: Record<string, string> = {}, failPosting = false) => 
     allowedDomains: new Set(['chat.example.org']),
     people: {} as Pick<SlackPeople, 'find'>,
     partners: { partnerOf: () => undefined, remember: async () => {} },
-    slack: { openDm: async () => BOT_DM, threadRoot: async () => undefined },
+    slack: { openDm: async () => BOT_DM },
     toSlack: {
       relay: async () => assert.fail('relayed to Slack'),
       retract: async () => assert.fail('retracted in Slack'),

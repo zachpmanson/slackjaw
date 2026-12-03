@@ -18,7 +18,7 @@ import { JoinPartNotices } from './bridge/join-part.js';
 import { createMessageIdWriter, loadMessageIds, MessageIds } from './bridge/message-ids.js';
 import { createPositionWriter, loadPositions, Positions } from './bridge/positions.js';
 import { createPublicRoomFeed } from './bridge/public-room-feed.js';
-import { Puppets, puppetNick } from './bridge/puppets.js';
+import { Puppets } from './bridge/puppets.js';
 import { ReactionTally } from './bridge/reactions.js';
 import { reconcile } from './bridge/reconcile.js';
 import { relayToSlack } from './bridge/relay-to-slack.js';
@@ -28,7 +28,7 @@ import { downloadSlackFile } from './bridge/slack-files.js';
 import { slackHistory } from './bridge/slack-history.js';
 import { listSlackPeople, listWorkspaceAdmins, SlackPeople } from './bridge/slack-people.js';
 import { createStateWriter, loadState } from './bridge/state-store.js';
-import { rootInSlack, ThreadRoots } from './bridge/threads.js';
+import { rootInSlack } from './bridge/threads.js';
 import { Topics } from './bridge/topics.js';
 import { listSlackUserGroups, UserGroups } from './bridge/user-groups.js';
 import { createXmppAdminApi } from './bridge/xmpp-admin-api.js';
@@ -39,7 +39,6 @@ import directMessageListeners from './listeners/direct-messages/index.js';
 import { directRelaysToSlack } from './listeners/direct-messages/relay-to-slack.js';
 import registerListeners from './listeners/index.js';
 import {
-  fetchThreadRoot,
   findOwnIdentity,
   findSender,
   type RelayContext,
@@ -189,10 +188,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       allowedDomains: config.directMessages.allowedDomains,
       people,
       partners: await DirectPartners.load(config.directMessages.stateFile, app.logger),
-      slack: {
-        openDm,
-        threadRoot: (channel, ts) => fetchThreadRoot(app.client, puppetNick, channel, ts, config.xmppFormat),
-      },
+      slack: { openDm },
       toSlack: directRelaysToSlack({
         client: app.client,
         people,
@@ -262,7 +258,6 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
         upload: (from, file) => upload.upload(from, file),
       },
       componentDomain: config.xmpp.domain,
-      roots: new ThreadRoots(),
     };
     const relayRoom = relayToSlack({
       bridges,

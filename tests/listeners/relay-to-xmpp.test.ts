@@ -5,7 +5,7 @@ import type { Bridges } from '../../bridge/bridges.js';
 import type { XmppMention } from '../../bridge/mentions.js';
 import type { RelayedMessage } from '../../bridge/message-ids.js';
 import { type PuppetRooms, Puppets, type SlackSender } from '../../bridge/puppets.js';
-import { FALLBACKS, REPLIES, ThreadRoots } from '../../bridge/threads.js';
+import { FALLBACKS, REPLIES } from '../../bridge/threads.js';
 import { UserGroups } from '../../bridge/user-groups.js';
 import { findOwnIdentity, relaySlackMessage, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
 
@@ -362,7 +362,7 @@ const ROOT_TS = '1700000000.000100';
 
 type ThreadSpoken = { body: string; mentions: XmppMention[]; extra: Element[] };
 
-const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = [], roots = new ThreadRoots()) => {
+const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = []) => {
   const recorded: RelayedMessage[] = [];
   const spoken: ThreadSpoken[] = [];
   const repliesAsked: string[] = [];
@@ -388,7 +388,6 @@ const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = [
     mentions: noMentionContext,
     files: noFiles,
     componentDomain: 'user.example.org',
-    roots,
   });
   const client = {
     users: {
@@ -459,41 +458,31 @@ describe('relayToXmpp threads', () => {
     assert.equal(spoken[0]?.extra.length, 1);
   });
 
-  it('sends a reply to a root it relayed as a XEP-0461 reply with a quote of the root', async () => {
+  it('sends a reply to a root it relayed with only its thread, unquoted', async () => {
     const { spoken, repliesAsked, send } = relayThreaded('room-1');
     await send({ channel: 'C1', user: 'U2', text: 'Where shall we *eat* tonight?', ts: ROOT_TS });
     await send({ channel: 'C1', user: 'U1', text: 'pizza', ts: '1700000000.000300', thread_ts: ROOT_TS });
     const reply = spoken[1];
-    assert.equal(reply?.body, '> Alice: Where shall we *eat* tonight?\npizza');
+    assert.equal(reply?.body, 'pizza');
+    assert.deepEqual(
+      reply?.extra.map((element) => element.name),
+      ['thread'],
+    );
     assert.equal(threadOf(reply?.extra ?? []), ROOT_TS);
-    const replyTo = reply?.extra.find((element) => element.is('reply', REPLIES));
-    assert.deepEqual(replyTo?.attrs, { xmlns: REPLIES, to: `${THREAD_ROOM}/Alice`, id: 'room-1' });
-    const fallback = reply?.extra.find((element) => element.is('fallback', FALLBACKS));
-    assert.equal(fallback?.attrs.for, REPLIES);
-    assert.deepEqual(fallback?.getChild('body')?.attrs, { start: '0', end: '39' });
+    assert.equal(
+      reply?.extra.some((element) => element.is('reply', REPLIES) || element.is('fallback', FALLBACKS)),
+      false,
+    );
     assert.deepEqual(repliesAsked, []);
   });
 
-  it('moves mentions past the quote', async () => {
+  it('keeps mentions in a thread reply where they are', async () => {
     const { spoken, send } = relayThreaded('room-1', [
       { room: THREAD_ROOM, stanzaId: 'root', channel: 'C1', ts: ROOT_TS },
     ]);
     await send({ channel: 'C1', user: 'U1', text: 'ask <@U2>', ts: '1700000000.000300', thread_ts: ROOT_TS });
-    const quote = '> Alice: Where shall we *eat* tonight?\n';
-    assert.equal(spoken[0]?.body, `${quote}ask @Alice`);
-    assert.deepEqual(spoken[0]?.mentions, [
-      { begin: quote.length + 4, end: quote.length + 10, jid: 'alice@user.example.org' },
-    ]);
-  });
-
-  it('asks Slack for a root it has not seen, once', async () => {
-    const { spoken, repliesAsked, send } = relayThreaded('room-1', [
-      { room: THREAD_ROOM, stanzaId: 'root', channel: 'C1', ts: ROOT_TS },
-    ]);
-    await send({ channel: 'C1', user: 'U1', text: 'one', ts: '1700000000.000300', thread_ts: ROOT_TS });
-    await send({ channel: 'C1', user: 'U1', text: 'two', ts: '1700000000.000400', thread_ts: ROOT_TS });
-    assert.deepEqual(repliesAsked, [ROOT_TS]);
-    assert.equal(spoken[1]?.body, '> Alice: Where shall we *eat* tonight?\ntwo');
+    assert.equal(spoken[0]?.body, 'ask @Alice');
+    assert.deepEqual(spoken[0]?.mentions, [{ begin: 4, end: 10, jid: 'alice@user.example.org' }]);
   });
 
   it('sends a reply to a root the room never gave an ID with only its thread', async () => {

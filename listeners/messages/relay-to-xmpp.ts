@@ -19,15 +19,7 @@ import {
 } from '../../bridge/relay.js';
 import type { DateSettings } from '../../bridge/slack-dates.js';
 import { downloadSlackFile, type SlackFile, shareSlackFiles } from '../../bridge/slack-files.js';
-import {
-  rootOfReply,
-  type ThreadedText,
-  type ThreadRoot,
-  ThreadRoots,
-  threadElement,
-  threadOf,
-  withReply,
-} from '../../bridge/threads.js';
+import { rootOfReply, type ThreadedText, threadElement, threadOf } from '../../bridge/threads.js';
 import { markTypedNicks } from '../../bridge/typed-nicks.js';
 import type { UserGroups } from '../../bridge/user-groups.js';
 import type { XmppFormat } from '../../bridge/xmpp-format.js';
@@ -55,7 +47,6 @@ export type RelayContext = {
   mentions: MentionContext;
   files: FileBridging;
   componentDomain: string;
-  roots?: ThreadRoots;
   order?: LiveOrder;
 };
 
@@ -68,7 +59,6 @@ type BotInfo = { name?: string; appId?: string; avatarUrl?: string };
 const senders = new Map<string, SlackSender>();
 const bots = new Map<string, BotInfo>();
 const channelNames = new Map<string, string>();
-const NO_NAMES = { users: new Map(), channels: new Map() };
 
 export const findSender = async (client: SlackClient, userId: string): Promise<SlackSender> => {
   const known = senders.get(userId);
@@ -141,62 +131,9 @@ export const settled = async <T>(lookup: Promise<T>): Promise<T | undefined> => 
   }
 };
 
-type SlackRootMessage = {
-  user?: string;
-  bot_id?: string;
-  username?: string;
-  bot_profile?: { name?: string };
-  text?: string;
-};
-
-export const fetchThreadRoot = async (
-  client: SlackClient,
-  nickOf: (sender: SlackSender) => string,
-  channel: string,
-  ts: string,
-  format: XmppFormat | undefined,
-): Promise<ThreadRoot | undefined> => {
-  const { messages } = await client.conversations.replies({ channel, ts, limit: 1, inclusive: true });
-  const root: SlackRootMessage | undefined = messages?.[0];
-  if (!root?.text) {
-    return undefined;
-  }
-  const nick =
-    root.user && !root.bot_id ? nickOf(await findSender(client, root.user)) : (root.username ?? root.bot_profile?.name);
-  return nick ? { nick, text: slackToXmpp(root.text, { ...NO_NAMES, format }).body } : undefined;
-};
-
-const threaded = async (
-  text: Omit<ThreadedText, 'extra'>,
-  slackMessage: SlackMessage,
-  room: string,
-  context: {
-    client: SlackClient;
-    puppets: Puppets;
-    messageIds: Pick<MessageIds, 'bySlack'>;
-    roots: ThreadRoots;
-    format?: XmppFormat;
-  },
-): Promise<ThreadedText> => {
+const threaded = (text: Omit<ThreadedText, 'extra'>, slackMessage: SlackMessage): ThreadedText => {
   const thread = threadOf(slackMessage);
-  const withThread = { ...text, extra: thread ? [threadElement(thread)] : [] };
-  const rootTs = rootOfReply(slackMessage);
-  const rootIds = rootTs ? context.messageIds.bySlack(slackMessage.channel, rootTs) : undefined;
-  if (!rootTs || !rootIds || rootIds.room !== room) {
-    return withThread;
-  }
-  const root = await settled(
-    context.roots.find(slackMessage.channel, rootTs, () =>
-      fetchThreadRoot(
-        context.client,
-        (sender) => context.puppets.nickIn(room, sender),
-        slackMessage.channel,
-        rootTs,
-        context.format,
-      ),
-    ),
-  );
-  return root ? withReply(withThread, { to: `${room}/${root.nick}`, id: rootIds.stanzaId, root }) : withThread;
+  return { ...text, extra: thread ? [threadElement(thread)] : [] };
 };
 
 export const forgetSender = (userId: string) => {
@@ -222,8 +159,7 @@ export const xmppTextFor = async (
   room: string,
   text: string,
   slackMessage: SlackMessage,
-  { puppets, messageIds, mentions: mentionContext }: Pick<RelayContext, 'puppets' | 'messageIds' | 'mentions'>,
-  roots: ThreadRoots,
+  { puppets, mentions: mentionContext }: Pick<RelayContext, 'puppets' | 'mentions'>,
 ): Promise<XmppText> => {
   const occupants = mentionContext.peopleByNickIn?.(room) ?? new Map<string, string>();
   const marked = markTypedNicks(text, occupants.keys());
@@ -264,32 +200,11 @@ export const xmppTextFor = async (
   });
   return {
     plain: converted.body,
-    threaded: await threaded(
+    threaded: threaded(
       slackMessage.subtype === SLACK_ACTION_SUBTYPE ? asXmppAction(converted) : converted,
       slackMessage,
-      room,
-      {
-        client,
-        puppets,
-        messageIds,
-        roots,
-        format: mentionContext.format,
-      },
     ),
   };
-};
-
-export const rememberRoot = (
-  roots: ThreadRoots,
-  puppets: Puppets,
-  room: string,
-  sender: SlackSender,
-  slackMessage: SlackMessage,
-  plain: string,
-) => {
-  if (!rootOfReply(slackMessage) && slackMessage.ts) {
-    roots.remember(slackMessage.channel, slackMessage.ts, { nick: puppets.nickIn(room, sender), text: plain });
-  }
 };
 
 const relayText = async (
@@ -299,14 +214,12 @@ const relayText = async (
   text: string,
   slackMessage: SlackMessage,
   context: RelayContext,
-  roots: ThreadRoots,
   delayed: Element[],
   originId: string,
 ): Promise<{ stanzaId?: string; plain: string }> => {
-  const { plain, threaded: converted } = await xmppTextFor(client, room, text, slackMessage, context, roots);
+  const { plain, threaded: converted } = await xmppTextFor(client, room, text, slackMessage, context);
   const { body, mentions, extra } = converted;
   const stanzaId = await context.puppets.speak(room, sender, body, mentions, [...extra, ...delayed], originId);
-  rememberRoot(roots, context.puppets, room, sender, slackMessage, plain);
   return { ...(stanzaId ? { stanzaId } : {}), plain };
 };
 
@@ -316,7 +229,6 @@ export const relaySlackMessage = (
   logger: BridgeLogger,
   token: string | undefined = client.token,
 ) => {
-  const roots = relayContext.roots ?? new ThreadRoots();
   return async (slackMessage: SlackMessage, sentAt?: Date): Promise<void> => {
     const { bridges, puppets, messageIds, own, files: fileBridging, componentDomain } = relayContext;
     const room = bridges.roomFor(slackMessage.channel);
@@ -335,7 +247,7 @@ export const relaySlackMessage = (
     const delayed = sentAt ? [delay(sentAt, componentDomain)] : [];
     const originId = randomUUID();
     const relayedText = text
-      ? await relayText(client, room, sender, text, slackMessage, relayContext, roots, delayed, originId)
+      ? await relayText(client, room, sender, text, slackMessage, relayContext, delayed, originId)
       : undefined;
     const textStanzaId = relayedText?.stanzaId;
     const files = await Promise.all(sharedFiles.map((file) => withFileInfo(client, file)));
@@ -375,7 +287,6 @@ export const relaySlackMessage = (
 
 export const relayToXmpp = (relayContext: RelayContext) => {
   const order = relayContext.order ?? unordered;
-  const context = { ...relayContext, roots: relayContext.roots ?? new ThreadRoots() };
   return async ({
     message,
     client,
@@ -385,7 +296,7 @@ export const relayToXmpp = (relayContext: RelayContext) => {
     const slackMessage = message as SlackMessage;
     try {
       await order.slackLive(slackMessage, () =>
-        relaySlackMessage(context, client, logger, bolt.botToken ?? client.token)(slackMessage),
+        relaySlackMessage(relayContext, client, logger, bolt.botToken ?? client.token)(slackMessage),
       );
     } catch (error) {
       logger.error(error);

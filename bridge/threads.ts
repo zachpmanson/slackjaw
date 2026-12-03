@@ -6,11 +6,7 @@ import type { MessageIds } from './message-ids.js';
 export const REPLIES = 'urn:xmpp:reply:0';
 export const FALLBACKS = 'urn:xmpp:fallback:0';
 
-const QUOTED_CHARACTERS = 60;
-const KNOWN_ROOTS = 1000;
 const SLACK_TS = /^\d+\.\d+$/;
-
-export type ThreadRoot = { nick: string; text: string };
 
 export type Range = { start: number; end: number };
 
@@ -27,32 +23,6 @@ export const rootOfReply = (message: { ts?: string; thread_ts?: string }): strin
   message.thread_ts && message.thread_ts !== message.ts ? message.thread_ts : undefined;
 
 export const threadElement = (thread: string): Element => xml('thread', {}, thread);
-
-export const replyQuote = (root: ThreadRoot): string => {
-  const lines = root.text
-    .split('\n')
-    .map((text) => text.trim())
-    .filter((text) => text);
-  const line = lines.find((text) => !text.startsWith('>')) ?? lines[0] ?? '';
-  const characters = codePoints(line);
-  const start =
-    characters.length > QUOTED_CHARACTERS ? `${characters.slice(0, QUOTED_CHARACTERS).join('').trimEnd()}…` : line;
-  return `> ${root.nick}: ${start}\n`;
-};
-
-export const withReply = (text: ThreadedText, reply: { to: string; id: string; root: ThreadRoot }): ThreadedText => {
-  const quote = replyQuote(reply.root);
-  const shift = codePoints(quote).length;
-  return {
-    body: `${quote}${text.body}`,
-    mentions: text.mentions.map(({ begin, end, jid }) => ({ begin: begin + shift, end: end + shift, jid })),
-    extra: [
-      ...text.extra,
-      xml('reply', { xmlns: REPLIES, to: reply.to, id: reply.id }),
-      xml('fallback', { xmlns: FALLBACKS, for: REPLIES }, xml('body', { start: '0', end: String(shift) })),
-    ],
-  };
-};
 
 export const readThread = (stanza: Element): string | undefined => stanza.getChildText('thread')?.trim() || undefined;
 
@@ -146,40 +116,6 @@ export const slackThreadFor = async (
   const tagged = messageIds.byXmppId(message.room, message.thread);
   return tagged && tagged.channel === channel ? { threadTs: tagged.threadTs ?? tagged.ts, ...unchanged } : unchanged;
 };
-
-export class ThreadRoots {
-  private readonly known = new Map<string, ThreadRoot>();
-
-  constructor(private readonly limit: number = KNOWN_ROOTS) {}
-
-  remember(channel: string, ts: string, root: ThreadRoot) {
-    const key = `${channel} ${ts}`;
-    this.known.delete(key);
-    this.known.set(key, root);
-    for (const oldest of this.known.keys()) {
-      if (this.known.size <= this.limit) {
-        break;
-      }
-      this.known.delete(oldest);
-    }
-  }
-
-  async find(
-    channel: string,
-    ts: string,
-    fetch: () => Promise<ThreadRoot | undefined>,
-  ): Promise<ThreadRoot | undefined> {
-    const known = this.known.get(`${channel} ${ts}`);
-    if (known) {
-      return known;
-    }
-    const fetched = await fetch();
-    if (fetched) {
-      this.remember(channel, ts, fetched);
-    }
-    return fetched;
-  }
-}
 
 export type SlackRepliesClient = {
   conversations: {

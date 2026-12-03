@@ -7,24 +7,15 @@ import { chatFileMessage, chatMessage, type DirectAddressing, readDirectStanza, 
 import { correctionOf, RETRACTION_FALLBACK, type RoomRetraction, retractionOf } from './edits.js';
 import type { XmppMention } from './mentions.js';
 import type { MessageIds, RelayedMessage } from './message-ids.js';
-import { puppetLocalpart, puppetNick, type SlackSender } from './puppets.js';
+import { puppetLocalpart, type SlackSender } from './puppets.js';
 import { type RoomReactions, reactionsMessage } from './reactions.js';
 import type { RoomMessage } from './relay.js';
 import { type FilePuppets, type SlackFile, type SlackFileSharing, shareSlackFiles } from './slack-files.js';
 import type { SlackPeople } from './slack-people.js';
-import {
-  rootOfReply,
-  type ThreadedText,
-  type ThreadRoot,
-  ThreadRoots,
-  threadElement,
-  threadOf,
-  withReply,
-} from './threads.js';
+import { rootOfReply, threadElement, threadOf } from './threads.js';
 
 export type DirectSlack = {
   openDm: (userId: string) => Promise<string>;
-  threadRoot: (channel: string, ts: string) => Promise<ThreadRoot | undefined>;
 };
 
 export type DirectToSlack = {
@@ -47,7 +38,6 @@ export type DirectMessagesOptions = {
   xmpp: DirectXmpp;
   messageIds: Pick<MessageIds, 'record' | 'bySlack'>;
   fileSharing: SlackFileSharing;
-  roots?: ThreadRoots;
   logger: BridgeLogger;
 };
 
@@ -84,11 +74,7 @@ const BOT_PUPPET = /^bot-/;
 export const BOT_REFUSAL_TEXT = "Slack bots can't receive direct messages";
 
 export class DirectMessages {
-  private readonly roots: ThreadRoots;
-
-  constructor(private readonly options: DirectMessagesOptions) {
-    this.roots = options.roots ?? new ThreadRoots();
-  }
+  constructor(private readonly options: DirectMessagesOptions) {}
 
   isAllowed(address: string): boolean {
     return BARE_JID.test(bare(address)) && this.options.allowedDomains.has(domainOf(address));
@@ -170,9 +156,7 @@ export class DirectMessages {
     let textId: string | undefined;
     if (body.trim()) {
       textId = randomUUID();
-      const threaded = await this.threaded({ body, mentions, extra: threadExtra }, from, to, slackMessage);
-      await xmpp.send(chatMessage(from, to, threaded.body, threaded.mentions, textId, threaded.extra));
-      this.rememberRoot(sender, body, slackMessage);
+      await xmpp.send(chatMessage(from, to, body, mentions, textId, threadExtra));
     }
     const fileId =
       files.length > 0
@@ -209,19 +193,12 @@ export class DirectMessages {
     const from = this.puppetJid(sender);
     const { partner } = relayed;
     const thread = threadOf(slackMessage);
-    const threaded = await this.threaded(
-      { body, mentions, extra: thread ? [threadElement(thread)] : [] },
-      from,
-      partner,
-      slackMessage,
-    );
     await this.options.xmpp.send(
-      chatMessage(from, partner, threaded.body, threaded.mentions, randomUUID(), [
-        ...threaded.extra,
+      chatMessage(from, partner, body, mentions, randomUUID(), [
+        ...(thread ? [threadElement(thread)] : []),
         correctionOf(relayed.message.originId),
       ]),
     );
-    this.rememberRoot(sender, body, slackMessage);
   }
 
   async retractFromSlack(sender: SlackSender, channel: string, ts: string): Promise<void> {
@@ -273,29 +250,6 @@ export class DirectMessages {
 
   private puppetJid(sender: SlackSender): string {
     return `${puppetLocalpart(sender)}@${this.options.domain}/slackjaw`;
-  }
-
-  private async threaded(
-    text: ThreadedText,
-    from: string,
-    to: string,
-    slackMessage: DirectSlackMessage | undefined,
-  ): Promise<ThreadedText> {
-    const rootTs = slackMessage && rootOfReply(slackMessage);
-    const rootIds = slackMessage && rootTs ? this.options.messageIds.bySlack(slackMessage.channel, rootTs) : undefined;
-    if (!slackMessage || !rootTs || !rootIds || rootIds.room !== conversationKey(slackMessage.channel, to)) {
-      return text;
-    }
-    const root = await this.roots
-      .find(slackMessage.channel, rootTs, () => this.options.slack.threadRoot(slackMessage.channel, rootTs))
-      .catch(() => undefined);
-    return root ? withReply(text, { to: rootIds.sender ? to : bare(from), id: rootIds.stanzaId, root }) : text;
-  }
-
-  private rememberRoot(sender: SlackSender, body: string, slackMessage: DirectSlackMessage | undefined) {
-    if (slackMessage?.ts && !rootOfReply(slackMessage)) {
-      this.roots.remember(slackMessage.channel, slackMessage.ts, { nick: puppetNick(sender), text: body });
-    }
   }
 
   private directFilePuppets(from: string): FilePuppets {

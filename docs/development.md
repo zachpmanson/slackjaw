@@ -23,7 +23,7 @@
 - `bridge/direct-conversations.ts`: the message-ID map key of each direct conversation.
 - `listeners/direct-messages/relay-to-slack.ts`: direct messages, corrections, retractions and reactions from XMPP to Slack, through the room relays.
 - `bridge/slack-people.ts`: finding a Slack person from their XMPP address.
-- `bridge/threads.ts`: threads and replies in both directions.
+- `bridge/threads.ts`: threads in both directions, and XEP-0461 replies from XMPP.
 - `bridge/reactions.ts`: XEP-0444 reaction stanzas, emoji names in both directions, and each XMPP sender's reactions.
 - `listeners/reactions/`: Slack reaction events to XMPP, and XMPP reactions to Slack.
 - `bridge/edits.ts`: XEP-0308 correction and XEP-0424/XEP-0425 retraction stanzas, and who sent a room message.

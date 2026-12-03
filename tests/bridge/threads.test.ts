@@ -8,15 +8,12 @@ import {
   REPLIES,
   readReply,
   readThread,
-  replyQuote,
   rootInSlack,
   rootOfReply,
   slackThreadFor,
-  ThreadRoots,
   threadElement,
   threadOf,
   withoutRanges,
-  withReply,
 } from '../../bridge/threads.js';
 
 const ROOM = 'general@muc.example.org';
@@ -38,41 +35,6 @@ describe('Slack threads', () => {
   it('puts the thread in the message', () => {
     const message = groupchatMessage('zach@user.example.org/slackjaw', ROOM, 'hi', [], 'abc', [threadElement(ROOT_TS)]);
     assert.equal(message.getChildText('thread'), ROOT_TS);
-  });
-});
-
-describe('replyQuote', () => {
-  it('quotes the first line of the root with its author', () => {
-    assert.equal(replyQuote({ nick: 'Alice', text: '\n lunch?  \nor not' }), '> Alice: lunch?\n');
-  });
-
-  it('quotes the first line of the root that is not itself a quote', () => {
-    assert.equal(replyQuote({ nick: 'Alice', text: '> Bob: earlier\nhuh' }), '> Alice: huh\n');
-    assert.equal(replyQuote({ nick: 'Alice', text: '> only a quote' }), '> Alice: > only a quote\n');
-  });
-
-  it('cuts a long root short', () => {
-    const text = `${'a'.repeat(58)} 🎉🎉 more`;
-    assert.equal(replyQuote({ nick: 'Alice', text }), `> Alice: ${'a'.repeat(58)} 🎉…\n`);
-  });
-});
-
-describe('withReply', () => {
-  it('adds the quote, the reply and its fallback, in code points', () => {
-    const reply = withReply(
-      { body: 'yes @Bob', mentions: [{ begin: 4, end: 8, jid: 'bob@example.org' }], extra: [threadElement(ROOT_TS)] },
-      { to: `${ROOM}/Alice 🎉`, id: 'root-id', root: { nick: 'Alice 🎉', text: 'lunch? 🍕' } },
-    );
-    const quote = '> Alice 🎉: lunch? 🍕\n';
-    assert.equal(reply.body, `${quote}yes @Bob`);
-    const quoteLength = Array.from(quote).length;
-    assert.deepEqual(reply.mentions, [{ begin: quoteLength + 4, end: quoteLength + 8, jid: 'bob@example.org' }]);
-    assert.deepEqual(
-      reply.extra.map((element) => element.name),
-      ['thread', 'reply', 'fallback'],
-    );
-    assert.deepEqual(reply.extra[1]?.attrs, { xmlns: REPLIES, to: `${ROOM}/Alice 🎉`, id: 'root-id' });
-    assert.deepEqual(reply.extra[2]?.getChild('body')?.attrs, { start: '0', end: String(quoteLength) });
   });
 });
 
@@ -281,32 +243,6 @@ describe('slackThreadFor', () => {
   it('posts a message without thread or reply to the channel', async () => {
     const result = await slackThreadFor({ room: ROOM, body: 'yes', mentions: [] }, 'C1', lookup([]));
     assert.deepEqual(result, { body: 'yes', mentions: [] });
-  });
-});
-
-describe('ThreadRoots', () => {
-  it('fetches a root once, then remembers it', async () => {
-    const roots = new ThreadRoots();
-    let fetches = 0;
-    const fetch = async () => {
-      fetches++;
-      return { nick: 'Alice', text: 'lunch?' };
-    };
-    await roots.find('C1', ROOT_TS, fetch);
-    assert.deepEqual(await roots.find('C1', ROOT_TS, fetch), { nick: 'Alice', text: 'lunch?' });
-    assert.equal(fetches, 1);
-  });
-
-  it('forgets the oldest roots past its limit', async () => {
-    const roots = new ThreadRoots(2);
-    roots.remember('C1', '1', { nick: 'A', text: 'one' });
-    roots.remember('C1', '2', { nick: 'B', text: 'two' });
-    roots.remember('C1', '1', { nick: 'A', text: 'one' });
-    roots.remember('C1', '3', { nick: 'C', text: 'three' });
-    const missing = async () => undefined;
-    assert.equal((await roots.find('C1', '1', missing))?.text, 'one');
-    assert.equal(await roots.find('C1', '2', missing), undefined);
-    assert.equal((await roots.find('C1', '3', missing))?.text, 'three');
   });
 });
 
