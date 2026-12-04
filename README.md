@@ -4,23 +4,12 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 
 ## Features
 
-- Every public channel, and every private channel the bot is invited to, bridged to its own room, both ways
-- Public channels become open, listed rooms; private channels become hidden, members-only rooms
-- One XMPP address per Slack person and per Slack bot, with their name and profile picture
-- XMPP senders' avatars shown on their messages in Slack
-- Mentions, `@here`/`@channel`, user groups, channel links and dates translated both ways
-- Typed `@nick` of people on XMPP in Slack, and optional slash commands that message XMPP addresses such as bots
-- Bold, italics, strikethrough, code, quotes and emoji translated both ways, as XMPP Message Styling or, for bots, Markdown
-- Long XMPP messages split into several Slack messages, keeping code blocks, links and mentions intact
-- Threads, as `<thread>` IDs, and XEP-0461 replies from XMPP
-- Reactions (XEP-0444)
-- `/me` actions, and the channel topic as the room subject, both ways
-- Optional notices in Slack when people join or leave a room on XMPP
-- Edits and deletes (XEP-0308 corrections, XEP-0424 retractions and XEP-0425 moderation)
-- Files and images, through XMPP HTTP File Upload
-- Direct messages between XMPP addresses and Slack people
-- Messages from other Slack bots and integrations, including Block Kit and attachments
-- Catching up on messages missed while the bridge was down
+- **Channels:** every public channel, and every private channel the bot is invited to, gets its own room. Private channels stay private.
+- **People:** each Slack person (and Slack bot) gets their own XMPP address, name and avatar. XMPP people show with their avatars in Slack.
+- **Messages, both ways:** mentions, formatting, emoji, threads, reactions, edits, deletes, files, `/me` and channel topics.
+- **Direct messages** between Slack people and XMPP addresses.
+- **XMPP bots:** `/slackjaw bots` in Slack creates bot accounts and lets them into channels.
+- **Catch-up:** messages sent while the bridge was down are relayed when it comes back.
 
 ## Docs
 
