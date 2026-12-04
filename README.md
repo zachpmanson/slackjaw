@@ -4,12 +4,23 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 
 ## Features
 
-- **Channels:** every public channel, and every private channel the bot is invited to, gets its own room. Private channels stay private.
-- **People:** each Slack person (and Slack bot) gets their own XMPP address, name and avatar. XMPP people show with their avatars in Slack.
-- **Messages, both ways:** mentions, formatting, emoji, threads, reactions, edits, deletes, files, `/me` and channel topics.
-- **Direct messages** between Slack people and XMPP addresses.
-- **XMPP bots:** `/slackjaw bots` in Slack creates bot accounts and lets them into channels.
-- **Catch-up:** messages sent while the bridge was down are relayed when it comes back.
+- Public and private channels
+- One XMPP address per Slack person and bot
+- Names and avatars
+- XMPP avatars in Slack
+- Mentions, user groups, channel links and dates
+- Mentioning XMPP people from Slack
+- Formatting and emoji
+- Long message splitting
+- Threads
+- Reactions
+- `/me` actions and channel topics
+- Join and leave notices
+- Edits and deletes
+- Files and images
+- Direct messages
+- XMPP bots (`/slackjaw bots`)
+- Catch-up after downtime
 
 ## Docs
 
