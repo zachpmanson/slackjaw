@@ -31,9 +31,19 @@ export const slackReactionsBy = async (
     .map((reaction) => reaction.name as string);
 };
 
-export const xmppReactionsFor = (names: string[]): string[] => [
-  ...new Set(names.map(slackReactionToEmoji).filter((emoji): emoji is string => !!emoji)),
-];
+export const xmppReactionsFor = (names: string[]): { reactions: string[]; skipped: string[] } => {
+  const reactions = new Set<string>();
+  const skipped: string[] = [];
+  for (const name of names) {
+    const emoji = slackReactionToEmoji(name);
+    if (emoji) {
+      reactions.add(emoji);
+    } else {
+      skipped.push(name);
+    }
+  }
+  return { reactions: [...reactions], skipped };
+};
 
 export const relaySlackReactions = (targetOf: XmppReactionTargets, botUserId: string) => {
   const inOrder = serialQueues();
@@ -51,7 +61,12 @@ export const relaySlackReactions = (targetOf: XmppReactionTargets, botUserId: st
     const key = `${target.key} ${userId}`;
     try {
       await inOrder(key, async () => {
-        const reactions = xmppReactionsFor(await slackReactionsBy(client, channel, ts, userId));
+        const { reactions, skipped } = xmppReactionsFor(await slackReactionsBy(client, channel, ts, userId));
+        for (const name of skipped) {
+          logger.info(
+            `Skipping the Slack reaction :${name}: from ${userId} on ${channel} ${ts}: it has no Unicode emoji`,
+          );
+        }
         const summary = reactions.join(' ');
         if (sent.get(key) === summary) {
           return;

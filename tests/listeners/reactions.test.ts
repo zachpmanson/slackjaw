@@ -15,6 +15,7 @@ type SlackReaction = { name: string; users: string[] };
 
 const slackSide = (initial: SlackReaction[] = []) => {
   const reacted: string[] = [];
+  const infos: string[] = [];
   const state = { reactions: initial };
   const listener = relayReactionToXmpp(
     { roomFor: (channel) => (channel === 'C1' ? ROOM : undefined) },
@@ -34,9 +35,9 @@ const slackSide = (initial: SlackReaction[] = []) => {
     listener({
       event: { type: 'reaction_added', user, reaction: 'x', item },
       client,
-      logger: silent,
+      logger: { ...silent, info: (message: string) => infos.push(message) },
     } as unknown as Parameters<typeof listener>[0]);
-  return { reacted, state, react };
+  return { reacted, infos, state, react };
 };
 
 describe('relayReactionToXmpp', () => {
@@ -59,7 +60,7 @@ describe('relayReactionToXmpp', () => {
   });
 
   it('leaves custom emoji out and sends nothing when the set did not change', async () => {
-    const { reacted, state, react } = slackSide([{ name: 'tada', users: ['U1'] }]);
+    const { reacted, infos, state, react } = slackSide([{ name: 'tada', users: ['U1'] }]);
     await react('U1');
     state.reactions = [
       { name: 'tada', users: ['U1'] },
@@ -69,6 +70,16 @@ describe('relayReactionToXmpp', () => {
     state.reactions = [{ name: 'partyparrot', users: ['U1'] }];
     await react('U1');
     assert.deepEqual(reacted, [`u1 in ${ROOM} to room-1: 🎉`, `u1 in ${ROOM} to room-1: `]);
+    assert.deepEqual(infos, [
+      `Skipping the Slack reaction :partyparrot: from U1 on C1 ${RELAYED.ts}: it has no Unicode emoji`,
+      `Skipping the Slack reaction :partyparrot: from U1 on C1 ${RELAYED.ts}: it has no Unicode emoji`,
+    ]);
+  });
+
+  it('relays 🏓, which Slack names table_tennis_paddle_and_ball', async () => {
+    const { reacted, react } = slackSide([{ name: 'table_tennis_paddle_and_ball', users: ['U1'] }]);
+    await react('U1');
+    assert.deepEqual(reacted, [`u1 in ${ROOM} to room-1: 🏓`]);
   });
 
   it("skips the bot's own reactions, files, unbridged channels and messages it never relayed", async () => {
