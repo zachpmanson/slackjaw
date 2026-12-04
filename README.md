@@ -7,10 +7,8 @@ A Slack ↔ XMPP bridge. It runs as an XMPP component and gives every Slack chan
 - Public and private channels
 - One XMPP address per Slack person and bot
 - Names and avatars, both ways
-- Mentions, user groups, channel links and dates
-- Mentioning XMPP people from Slack
+- Mentions, both ways
 - Formatting and emoji
-- Long message splitting
 - Threads
 - Reactions
 - `/me` actions and channel topics
