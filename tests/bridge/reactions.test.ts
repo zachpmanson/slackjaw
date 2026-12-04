@@ -94,6 +94,12 @@ describe('slackReactionToEmoji', () => {
     assert.equal(slackReactionToEmoji('thumbsup::skin-tone-4'), '👍🏽');
   });
 
+  it("knows Slack's own names, which GitHub's emoji names lack", () => {
+    assert.equal(slackReactionToEmoji('table_tennis_paddle_and_ball'), '🏓');
+    assert.equal(slackReactionToEmoji('slightly_smiling_face'), '🙂');
+    assert.equal(slackReactionToEmoji('ping_pong'), '🏓');
+  });
+
   it('has no emoji for custom Slack emoji', () => {
     assert.equal(slackReactionToEmoji('partyparrot'), undefined);
   });
@@ -103,6 +109,10 @@ describe('emojiToSlackReaction', () => {
   it('turns emoji into Slack reaction names', () => {
     assert.equal(emojiToSlackReaction('🎉'), 'tada');
     assert.equal(emojiToSlackReaction('👍'), '+1');
+  });
+
+  it("gives Slack's own name for an emoji", () => {
+    assert.equal(emojiToSlackReaction('🏓'), 'table_tennis_paddle_and_ball');
   });
 
   it('finds emoji sent with or without a variation selector', () => {
@@ -121,7 +131,7 @@ describe('emojiToSlackReaction', () => {
   });
 
   it('round-trips with slackReactionToEmoji', () => {
-    for (const name of ['tada', 'heart', '+1::skin-tone-2', 'joy', 'eyes']) {
+    for (const name of ['tada', 'heart', '+1::skin-tone-2', 'joy', 'eyes', 'table_tennis_paddle_and_ball']) {
       assert.equal(emojiToSlackReaction(slackReactionToEmoji(name) as string), name);
     }
   });

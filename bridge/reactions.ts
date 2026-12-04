@@ -1,7 +1,6 @@
 import { xml } from '@xmpp/component';
 import type { Element } from '@xmpp/xml';
-import { emojiToName } from 'gemoji';
-import { slackEmoji } from './emoji.js';
+import { slackEmoji, slackEmojiName } from './emoji.js';
 
 export const REACTIONS = 'urn:xmpp:reactions:0';
 const HINTS = 'urn:xmpp:hints';
@@ -88,8 +87,9 @@ const nameOf = (emoji: string): string | undefined => {
   const bare = emoji.replaceAll(VARIATION_SELECTOR, '');
   const [first, ...rest] = [...bare];
   for (const candidate of [emoji, bare, [first, VARIATION_SELECTOR, ...rest].join('')]) {
-    if (Object.hasOwn(emojiToName, candidate)) {
-      return emojiToName[candidate];
+    const name = slackEmojiName(candidate);
+    if (name) {
+      return name;
     }
   }
   return undefined;
