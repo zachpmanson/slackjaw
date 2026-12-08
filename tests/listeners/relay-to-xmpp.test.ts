@@ -5,6 +5,7 @@ import type { Bridges } from '../../bridge/bridges.js';
 import type { XmppMention } from '../../bridge/mentions.js';
 import type { RelayedMessage } from '../../bridge/message-ids.js';
 import { type PuppetRooms, Puppets, type SlackSender } from '../../bridge/puppets.js';
+import { SLACK_METADATA } from '../../bridge/slack-metadata.js';
 import { FALLBACKS, REPLIES } from '../../bridge/threads.js';
 import { UserGroups } from '../../bridge/user-groups.js';
 import { findOwnIdentity, relaySlackMessage, relayToXmpp } from '../../listeners/messages/relay-to-xmpp.js';
@@ -455,7 +456,10 @@ describe('relayToXmpp threads', () => {
     await send({ channel: 'C1', user: 'U1', text: 'hi', ts: ROOT_TS });
     assert.equal(spoken[0]?.body, 'hi');
     assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
-    assert.equal(spoken[0]?.extra.length, 1);
+    assert.deepEqual(
+      spoken[0]?.extra.map((element) => element.name),
+      ['thread', 'slack'],
+    );
   });
 
   it('sends a reply to a root it relayed with only its thread, unquoted', async () => {
@@ -466,7 +470,7 @@ describe('relayToXmpp threads', () => {
     assert.equal(reply?.body, 'pizza');
     assert.deepEqual(
       reply?.extra.map((element) => element.name),
-      ['thread'],
+      ['thread', 'slack'],
     );
     assert.equal(threadOf(reply?.extra ?? []), ROOT_TS);
     assert.equal(
@@ -491,7 +495,7 @@ describe('relayToXmpp threads', () => {
     assert.equal(spoken[0]?.body, 'pizza');
     assert.deepEqual(
       spoken[0]?.extra.map((element) => element.name),
-      ['thread'],
+      ['thread', 'slack'],
     );
     assert.equal(threadOf(spoken[0]?.extra ?? []), ROOT_TS);
     assert.deepEqual(repliesAsked, []);
@@ -514,8 +518,56 @@ describe('relayToXmpp threads', () => {
   });
 });
 
+const slackMetadataIn = (extra: Element[]) => extra.find((element) => element.is('slack', SLACK_METADATA))?.attrs;
+
+describe('relayToXmpp Slack metadata', () => {
+  it('names a message’s Slack channel, ts, thread and sender', async () => {
+    const { spoken, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U1', text: 'hi', ts: ROOT_TS });
+    assert.deepEqual(slackMetadataIn(spoken[0]?.extra ?? []), {
+      xmlns: SLACK_METADATA,
+      channel: 'C1',
+      ts: ROOT_TS,
+      thread: ROOT_TS,
+      user: 'U1',
+    });
+  });
+
+  it('names a thread reply’s own ts and its root as its thread', async () => {
+    const { spoken, send } = relayThreaded('room-1');
+    await send({ channel: 'C1', user: 'U1', text: 'pizza', ts: '1700000000.000300', thread_ts: ROOT_TS });
+    assert.deepEqual(slackMetadataIn(spoken[0]?.extra ?? []), {
+      xmlns: SLACK_METADATA,
+      channel: 'C1',
+      ts: '1700000000.000300',
+      thread: ROOT_TS,
+      user: 'U1',
+    });
+  });
+
+  it('names the bot that posted a bot message', async () => {
+    const { spoken, send } = relayThreaded('room-1');
+    await send({
+      channel: 'C1',
+      subtype: 'bot_message',
+      bot_id: 'B0HOOK',
+      username: 'deploys',
+      icons: { image_72: 'https://example.org/hook72.png' },
+      text: 'deployed',
+      ts: ROOT_TS,
+    });
+    assert.deepEqual(slackMetadataIn(spoken[0]?.extra ?? []), {
+      xmlns: SLACK_METADATA,
+      channel: 'C1',
+      ts: ROOT_TS,
+      thread: ROOT_TS,
+      bot: 'B0HOOK',
+    });
+  });
+});
+
 describe('relaySlackMessage', () => {
-  it('marks a caught-up message and its files with when they were sent in Slack', async () => {
+  it('marks a caught-up message and its files with when they were sent in Slack, and their Slack metadata', async () => {
     const spoken: { body: string; extra: Element[] }[] = [];
     const puppets = {
       speak: async (_room: string, _sender: SlackSender, body: string, _mentions: XmppMention[], extra: Element[]) => {
@@ -551,6 +603,10 @@ describe('relaySlackMessage', () => {
           { xmlns: 'urn:xmpp:delay', stamp: '2026-12-01T10:00:00.000Z', from: 'user.example.org' },
         ],
       ],
+    );
+    assert.deepEqual(
+      spoken.map(({ extra }) => slackMetadataIn(extra)?.ts),
+      [ROOT_TS, ROOT_TS],
     );
   });
 });
@@ -624,6 +680,26 @@ describe('relaySlackMessage with files', () => {
     assert.deepEqual(
       shared.map(({ extra, desc }) => [threadOf(extra), desc]),
       [['1700000000.000300', undefined]],
+    );
+  });
+
+  it('gives the text and every file of one Slack message the same Slack metadata', async () => {
+    const { spoken, shared } = await shareFiles({
+      text: 'Q3 *numbers*',
+      files: [chart, { ...chart, id: 'F2', name: 'table.png' }],
+      ts: '1700000000.000300',
+      thread_ts: ROOT_TS,
+    });
+    const expected = {
+      xmlns: SLACK_METADATA,
+      channel: 'C1',
+      ts: '1700000000.000300',
+      thread: ROOT_TS,
+      user: 'U1',
+    };
+    assert.deepEqual(
+      [...spoken, ...shared].map(({ extra }) => slackMetadataIn(extra)),
+      [expected, expected, expected],
     );
   });
 });

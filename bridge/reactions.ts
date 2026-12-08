@@ -25,6 +25,7 @@ export const reactionsMessage = (
   reactions: string[],
   id: string,
   type: 'groupchat' | 'chat' = 'groupchat',
+  extra: Element[] = [],
 ) =>
   xml(
     'message',
@@ -34,6 +35,7 @@ export const reactionsMessage = (
       { xmlns: REACTIONS, id: messageId },
       ...reactions.map((reaction) => xml('reaction', {}, reaction)),
     ),
+    ...extra,
     xml('store', { xmlns: HINTS }),
   );
 

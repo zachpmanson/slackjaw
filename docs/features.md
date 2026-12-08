@@ -355,6 +355,25 @@ Pairs saved by versions before this one have no message `id` or sender, so edits
 
 The bridge's own corrections and retractions never come back: the room sends them back from a puppet's nick, which the bridge ignores, and Slack reports the bot's own `chat.update` and `chat.delete` as the bot's, which it ignores too.
 
+## Slack metadata
+
+Room nicks are Slack display names, which aren't unique and can change, and a bot in a room can't see a message's own Slack `ts`. So every stanza the bridge sends into a room for something done in Slack carries one element naming it in Slack:
+
+```xml
+<slack xmlns='urn:slackjaw:slack:0' channel='C0123' ts='1765000000.000200' thread='1765000000.000100' user='U0456' bot='B0789'/>
+```
+
+- `channel` and `ts`: the Slack channel and the message's `ts`.
+- `thread`: the `ts` of its thread's first message, the same value as its `<thread>` (see [Threads](#threads)): its own `ts` for a top-level message.
+- `user`: the sender's Slack user ID. `bot`: the `bot_id` when a bot or app sent it, left out otherwise. A bot's message has `user` too when Slack gives one, such as an app's bot user; a webhook post may have only `bot`.
+- Messages and files: the text and each file of one Slack message all carry the same element. So do messages relayed while [catching up](#catching-up-after-downtime), and the room message for a [slash command for an XMPP address](#slash-commands-for-xmpp-addresses).
+- Edits: the correction carries the edited message's `ts` and `thread`, and its author's `user`. Slack lets only the author edit a message.
+- Reactions: the XEP-0444 stanza carries the reactor's `user` and the reacted message's `channel`, `ts` and `thread`.
+- Retractions, subjects, join and leave notices and [direct messages](#direct-messages) don't carry it.
+- The room archives the whole stanza, so a bot reading the room history (MAM) after a restart sees the element too.
+
+The bridge drops a `urn:slackjaw:slack:0` element from every stanza it receives, so one sent from XMPP never counts as Slack's. It can't take the element out of what the room passes on to its other occupants or archives, though: anyone who can speak in a room can send one. A bot should only believe the element on a message from the bridge: from an occupant whose real JID is on `XMPP_COMPONENT_DOMAIN`. The rooms are semi-anonymous, so only moderators (room admins and owners) see real JIDs, live and in the archive.
+
 ## Catching up after downtime
 
 Messages sent while the bridge was stopped or disconnected are relayed when it is back, oldest first, each once.

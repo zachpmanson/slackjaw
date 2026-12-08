@@ -1,7 +1,9 @@
 import assert from 'node:assert';
 import { describe, it } from 'node:test';
+import type { Element } from '@xmpp/xml';
 import { emptyMessageIdState, MessageIds, type RelayedMessage } from '../../bridge/message-ids.js';
 import { ReactionTally } from '../../bridge/reactions.js';
+import { SLACK_METADATA } from '../../bridge/slack-metadata.js';
 import { relayReactionsToSlack } from '../../listeners/reactions/relay-to-slack.js';
 import { relayReactionToXmpp } from '../../listeners/reactions/relay-to-xmpp.js';
 
@@ -15,12 +17,14 @@ type SlackReaction = { name: string; users: string[] };
 
 const slackSide = (initial: SlackReaction[] = []) => {
   const reacted: string[] = [];
+  const extras: Element[][] = [];
   const infos: string[] = [];
   const state = { reactions: initial };
   const listener = relayReactionToXmpp(
     { roomFor: (channel) => (channel === 'C1' ? ROOM : undefined) },
     {
-      react: async (room, sender, messageId, reactions) => {
+      react: async (room, sender, messageId, reactions, extra = []) => {
+        extras.push(extra);
         reacted.push(`${sender.username} in ${room} to ${messageId}: ${reactions.join(' ')}`);
       },
     },
@@ -37,7 +41,7 @@ const slackSide = (initial: SlackReaction[] = []) => {
       client,
       logger: { ...silent, info: (message: string) => infos.push(message) },
     } as unknown as Parameters<typeof listener>[0]);
-  return { reacted, infos, state, react };
+  return { reacted, extras, infos, state, react };
 };
 
 describe('relayReactionToXmpp', () => {
@@ -80,6 +84,15 @@ describe('relayReactionToXmpp', () => {
     const { reacted, react } = slackSide([{ name: 'table_tennis_paddle_and_ball', users: ['U1'] }]);
     await react('U1');
     assert.deepEqual(reacted, [`u1 in ${ROOM} to room-1: 🏓`]);
+  });
+
+  it('names the reactor and the Slack message they reacted to', async () => {
+    const { extras, react } = slackSide([{ name: 'tada', users: ['U1'] }]);
+    await react('U1');
+    assert.deepEqual(
+      extras.map((extra) => extra.find((element) => element.is('slack', SLACK_METADATA))?.attrs),
+      [{ xmlns: SLACK_METADATA, channel: 'C1', ts: RELAYED.ts, thread: RELAYED.ts, user: 'U1' }],
+    );
   });
 
   it("skips the bot's own reactions, files, unbridged channels and messages it never relayed", async () => {

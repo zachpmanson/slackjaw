@@ -133,9 +133,15 @@ export class Puppets {
     });
   }
 
-  async react(room: string, sender: SlackSender, messageId: string, reactions: string[]): Promise<void> {
+  async react(
+    room: string,
+    sender: SlackSender,
+    messageId: string,
+    reactions: string[],
+    extra: Element[] = [],
+  ): Promise<void> {
     await this.sendAs(room, sender, async (jid) => {
-      await this.rooms.react(room, jid, messageId, reactions);
+      await this.rooms.react(room, jid, messageId, reactions, extra);
       return undefined;
     });
   }
