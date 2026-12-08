@@ -6,6 +6,7 @@ import { CORRECTIONS, RETRACTION_FALLBACK, RETRACTIONS } from '../../bridge/edit
 import type { XmppMention } from '../../bridge/mentions.js';
 import { emptyMessageIdState, MessageIds, type RelayedMessage } from '../../bridge/message-ids.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
+import { SLACK_METADATA } from '../../bridge/slack-metadata.js';
 import { UserGroups } from '../../bridge/user-groups.js';
 import {
   isSlackChange,
@@ -124,6 +125,18 @@ describe('relaySlackChange', () => {
     const { spoken, relay } = await setUp();
     await relay(edit('1.1', { text: 'old', thread_ts: '0.5' }, { text: 'new', thread_ts: '0.5' }));
     assert.equal(spoken[0]?.extra.find((child) => child.name === 'thread')?.text(), '0.5');
+  });
+
+  it('names the edited message’s Slack ts, thread and its author in the correction', async () => {
+    const { spoken, relay } = await setUp();
+    await relay(edit('1.1', { text: 'old', thread_ts: '0.5' }, { text: 'new', thread_ts: '0.5' }));
+    assert.deepEqual(spoken[0]?.extra.find((child) => child.is('slack', SLACK_METADATA))?.attrs, {
+      xmlns: SLACK_METADATA,
+      channel: CHANNEL,
+      ts: '1.1',
+      thread: '0.5',
+      user: 'U1',
+    });
   });
 
   it('skips a change that is no edit: an unfurl or a new reply count', async () => {

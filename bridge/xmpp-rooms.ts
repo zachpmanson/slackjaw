@@ -37,6 +37,7 @@ import {
 import { domainOf, type Occupant, type OccupantPresence, RoomOccupants, readOccupantPresence } from './occupants.js';
 import { isReactionsMessage, type RoomReactions, reactionsMessage, readRoomReactions } from './reactions.js';
 import { type RoomMessage, readRoomMessage } from './relay.js';
+import { stripSlackMetadata } from './slack-metadata.js';
 import { readReflection, readStanzaId } from './stanza-ids.js';
 import { type RoomSubject, RoomSubjects, readRoomSubject, subjectMessage } from './subjects.js';
 import { decodeUtf8AcrossReads, type SocketReader } from './utf8-reads.js';
@@ -84,7 +85,7 @@ export type XmppRooms = {
   ) => Promise<string | undefined>;
   sendFile: (room: string, from: string, url: string, extra?: Element[], desc?: string) => Promise<string | undefined>;
   request: (iq: Element) => Promise<Element>;
-  react: (room: string, from: string, messageId: string, reactions: string[]) => Promise<void>;
+  react: (room: string, from: string, messageId: string, reactions: string[], extra?: Element[]) => Promise<void>;
   onReactions: (handler: (reactions: RoomReactions) => Promise<void>) => void;
   onRetractions: (handler: (retraction: RoomRetraction) => Promise<void>) => void;
   queryArchive: (room: string, request: ArchiveRequest) => Promise<ArchivePage>;
@@ -227,6 +228,7 @@ export const connectXmppRooms = async (
     }
   });
   xmpp.on('stanza', async (stanza) => {
+    stripSlackMetadata(stanza);
     const to = String(stanza.attrs.to ?? '');
     if (stanza.is('presence')) {
       const settle = pendingJoins.get(`${bareJid(String(stanza.attrs.from ?? ''))} ${to}`);
@@ -436,8 +438,8 @@ export const connectXmppRooms = async (
     sendFile: (room, from, url, extra, desc) =>
       sendTracked(room, from, (id) => fileMessage(from, room, url, id, extra ?? [], desc)),
     request: (iq) => xmpp.iqCaller.request(iq),
-    react: async (room, from, messageId, reactions) => {
-      await xmpp.send(reactionsMessage(from, room, messageId, reactions, randomUUID()));
+    react: async (room, from, messageId, reactions, extra) => {
+      await xmpp.send(reactionsMessage(from, room, messageId, reactions, randomUUID(), 'groupchat', extra));
     },
     onRetractions: (handler) => {
       onRoomRetraction = handler;

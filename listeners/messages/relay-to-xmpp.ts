@@ -19,6 +19,7 @@ import {
 } from '../../bridge/relay.js';
 import type { DateSettings } from '../../bridge/slack-dates.js';
 import { downloadSlackFile, type SlackFile, shareSlackFiles } from '../../bridge/slack-files.js';
+import { slackMetadataOf } from '../../bridge/slack-metadata.js';
 import { rootOfReply, type ThreadedText, threadElement, threadOf } from '../../bridge/threads.js';
 import { markTypedNicks } from '../../bridge/typed-nicks.js';
 import type { UserGroups } from '../../bridge/user-groups.js';
@@ -131,10 +132,15 @@ export const settled = async <T>(lookup: Promise<T>): Promise<T | undefined> => 
   }
 };
 
-const threaded = (text: Omit<ThreadedText, 'extra'>, slackMessage: SlackMessage): ThreadedText => {
+const slackExtra = (slackMessage: SlackMessage): Element[] => {
   const thread = threadOf(slackMessage);
-  return { ...text, extra: thread ? [threadElement(thread)] : [] };
+  return [...(thread ? [threadElement(thread)] : []), ...slackMetadataOf(slackMessage)];
 };
+
+const threaded = (text: Omit<ThreadedText, 'extra'>, slackMessage: SlackMessage): ThreadedText => ({
+  ...text,
+  extra: slackExtra(slackMessage),
+});
 
 export const forgetSender = (userId: string) => {
   senders.delete(userId);
@@ -243,7 +249,6 @@ export const relaySlackMessage = (
     const sender = slackMessage.bot_id
       ? await findBotSender(client, slackMessage)
       : await findSender(client, slackMessage.user as string);
-    const thread = threadOf(slackMessage);
     const delayed = sentAt ? [delay(sentAt, componentDomain)] : [];
     const originId = randomUUID();
     const relayedText = text
@@ -264,7 +269,7 @@ export const relaySlackMessage = (
               upload: fileBridging.upload,
             },
             logger,
-            [...(thread ? [threadElement(thread)] : []), ...delayed],
+            [...slackExtra(slackMessage), ...delayed],
             relayedText?.plain,
           )
         : undefined;

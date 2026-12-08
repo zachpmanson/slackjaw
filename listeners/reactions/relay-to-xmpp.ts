@@ -3,6 +3,7 @@ import type { Bridges } from '../../bridge/bridges.js';
 import type { MessageIds } from '../../bridge/message-ids.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
 import { slackReactionToEmoji } from '../../bridge/reactions.js';
+import { slackMetadataElement } from '../../bridge/slack-metadata.js';
 import { findSender } from '../messages/relay-to-xmpp.js';
 import { serialQueues } from './serial.js';
 
@@ -99,6 +100,9 @@ export const relayReactionToXmpp = (
     }
     return {
       key: `${room} ${relayed.stanzaId}`,
-      react: (sender, reactions) => puppets.react(room, sender, relayed.stanzaId, reactions),
+      react: (sender, reactions) =>
+        puppets.react(room, sender, relayed.stanzaId, reactions, [
+          slackMetadataElement({ channel, ts, thread: relayed.threadTs ?? ts, user: sender.userId }),
+        ]),
     };
   }, botUserId);
