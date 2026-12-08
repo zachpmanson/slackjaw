@@ -68,6 +68,7 @@ const speakFromSlack = async (format: XmppFormat | undefined) => {
     messageIds: {
       record: async () => {},
       bySlack: (channel, ts) => (ts === ROOT_TS ? { room: ROOM, stanzaId: 'root', channel, ts: ROOT_TS } : undefined),
+      forgetSlack: async () => {},
     },
     own: { userId: 'U0SLACKJAW' },
     mentions: {

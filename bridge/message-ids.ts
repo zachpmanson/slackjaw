@@ -1,4 +1,12 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
+import { isLaterTs } from './positions.js';
+import type { SlackMessage } from './relay.js';
+
+export type SlackAuthor = {
+  user?: string;
+  botId?: string;
+  username?: string;
+};
 
 export type RelayedMessage = {
   room: string;
@@ -11,6 +19,7 @@ export type RelayedMessage = {
   ts: string;
   threadTs?: string;
   laterPartsTs?: string[];
+  author?: SlackAuthor;
 };
 
 type StoredMessage = Omit<RelayedMessage, 'room'>;
@@ -26,6 +35,24 @@ export const emptyMessageIdState = (): MessageIdState => ({ version: 1, rooms: {
 
 const isOptionalString = (value: unknown): boolean => value === undefined || typeof value === 'string';
 
+const isSlackAuthor = (value: unknown): boolean => {
+  if (value === undefined) {
+    return true;
+  }
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const author = value as Record<string, unknown>;
+  return isOptionalString(author.user) && isOptionalString(author.botId) && isOptionalString(author.username);
+};
+
+export const slackAuthorOf = ({
+  user,
+  bot_id: botId,
+  username,
+}: Pick<SlackMessage, 'user' | 'bot_id' | 'username'>): SlackAuthor =>
+  botId ? { botId, ...(username ? { username } : {}) } : { ...(user ? { user } : {}) };
+
 const isStoredMessage = (value: unknown): value is StoredMessage => {
   if (typeof value !== 'object' || value === null) {
     return false;
@@ -40,6 +67,7 @@ const isStoredMessage = (value: unknown): value is StoredMessage => {
     isOptionalString(message.sender) &&
     isOptionalString(message.fileId) &&
     isOptionalString(message.threadTs) &&
+    isSlackAuthor(message.author) &&
     (message.laterPartsTs === undefined ||
       (Array.isArray(message.laterPartsTs) && message.laterPartsTs.every((ts) => typeof ts === 'string')))
   );
@@ -146,6 +174,34 @@ export class MessageIds {
 
   byXmppId(room: string, id: string): RelayedMessage | undefined {
     return this.byStanzaId(room, id) ?? this.bySenderKey.get(roomKey(room, id));
+  }
+
+  forgetSlack(channel: string, ts: string): Promise<void> {
+    const relayed = this.bySlack(channel, ts);
+    if (!relayed) {
+      return Promise.resolve();
+    }
+    this.forget(relayed);
+    return this.save(this.state);
+  }
+
+  activeThreads(room: string, channel: string, since: string): string[] {
+    const latest = new Map<string, string>();
+    for (const message of this.state.rooms[room] ?? []) {
+      const { threadTs, ts } = message;
+      if (message.channel === channel && threadTs && isLaterTs(ts, since) && isLaterTs(ts, latest.get(threadTs))) {
+        latest.set(threadTs, ts);
+      }
+    }
+    return [...latest]
+      .sort(([, a], [, b]) => (isLaterTs(a, b) ? -1 : isLaterTs(b, a) ? 1 : 0))
+      .map(([threadTs]) => threadTs);
+  }
+
+  inThread(room: string, channel: string, threadTs: string): RelayedMessage[] {
+    return (this.state.rooms[room] ?? [])
+      .filter((message) => message.channel === channel && (message.ts === threadTs || message.threadTs === threadTs))
+      .map((message) => ({ room, ...message }));
   }
 
   latestIn(room: string): RelayedMessage | undefined {

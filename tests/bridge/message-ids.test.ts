@@ -9,6 +9,7 @@ import {
   loadMessageIds,
   type MessageIdState,
   MessageIds,
+  slackAuthorOf,
 } from '../../bridge/message-ids.js';
 
 const ROOM = 'general@muc.example.org';
@@ -190,6 +191,64 @@ describe('MessageIds', () => {
     assert.equal(after.bySlack('C1', message(4).ts)?.stanzaId, message(3).stanzaId);
   });
 
+  it('lists the threads with a message relayed since a time, most recently active first', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    const root = (n: number) => message(n).ts;
+    await ids.record({ ...message(11), threadTs: root(1) });
+    await ids.record({ ...message(12), threadTs: root(2) });
+    await ids.record({ ...message(13), threadTs: root(1) });
+    await ids.record({ ...message(14, ROOM, 'C2'), threadTs: root(4) });
+    await ids.record({ ...message(15, OTHER_ROOM), threadTs: root(5) });
+    await ids.record({ ...message(5), threadTs: root(3) });
+    await ids.record(message(16));
+    assert.deepEqual(ids.activeThreads(ROOM, 'C1', message(10).ts), [root(1), root(2)]);
+    assert.deepEqual(ids.activeThreads(ROOM, 'C1', message(12).ts), [root(1)]);
+  });
+
+  it('lists the relayed messages of a thread, its root included', async () => {
+    const ids = new MessageIds(emptyMessageIdState(), noSave);
+    await ids.record(message(1));
+    await ids.record({ ...message(2), threadTs: message(1).ts });
+    await ids.record({ ...message(3), threadTs: message(9).ts });
+    await ids.record({ ...message(4, OTHER_ROOM), threadTs: message(1).ts });
+    assert.deepEqual(
+      ids.inThread(ROOM, 'C1', message(1).ts).map((relayed) => relayed.stanzaId),
+      [message(1).stanzaId, message(2).stanzaId],
+    );
+  });
+
+  it('forgets a Slack message, by any of its parts', async () => {
+    const saved: MessageIdState[] = [];
+    const ids = new MessageIds(emptyMessageIdState(), async (state) => {
+      saved.push(state);
+    });
+    await ids.record({ ...message(1), laterPartsTs: [message(2).ts], sender: 'ann' });
+    await ids.forgetSlack('C1', message(2).ts);
+    assert.equal(ids.bySlack('C1', message(1).ts), undefined);
+    assert.equal(ids.byStanzaId(ROOM, message(1).stanzaId), undefined);
+    assert.deepEqual(saved.at(-1)?.rooms[ROOM], []);
+    await ids.forgetSlack('C1', message(9).ts);
+    assert.equal(saved.length, 2);
+  });
+
+  it('keeps who wrote a Slack message after a restart', async () => {
+    const path = await tempFile();
+    const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    await before.record({ ...message(1), author: { botId: 'B1', username: 'deploys' } });
+    const after = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
+    assert.deepEqual(after.bySlack('C1', message(1).ts)?.author, { botId: 'B1', username: 'deploys' });
+  });
+
+  it('reads the bot or the person who wrote a Slack message', () => {
+    assert.deepEqual(slackAuthorOf({ user: 'U1', username: 'ignored' }), { user: 'U1' });
+    assert.deepEqual(slackAuthorOf({ user: 'U1', bot_id: 'B1', username: 'deploys' }), {
+      botId: 'B1',
+      username: 'deploys',
+    });
+    assert.deepEqual(slackAuthorOf({ bot_id: 'B1' }), { botId: 'B1' });
+    assert.deepEqual(slackAuthorOf({}), {});
+  });
+
   it('keeps the Slack file of a message from XMPP after a restart', async () => {
     const path = await tempFile();
     const before = new MessageIds(await loadMessageIds(path), createMessageIdWriter(path));
@@ -241,6 +300,13 @@ describe('message ID file', () => {
   it('refuses an entry whose own id is not text', async () => {
     const path = await tempFile();
     const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', messageId: 7 };
+    await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
+    await assert.rejects(loadMessageIds(path), /fix or delete it/);
+  });
+
+  it('refuses an entry whose author is not a Slack person or bot', async () => {
+    const path = await tempFile();
+    const entry = { stanzaId: 'abc', channel: 'C1', ts: '1.1', author: { user: 7 } };
     await writeFile(path, JSON.stringify({ version: 1, rooms: { [ROOM]: [entry] } }));
     await assert.rejects(loadMessageIds(path), /fix or delete it/);
   });

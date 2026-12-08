@@ -76,6 +76,7 @@ export const relaySlackChange = (relayContext: RelayContext, client: SlackClient
       return;
     }
     await puppets.speak(room, await author, RETRACTION_FALLBACK, [], retractionOf(relayed.stanzaId));
+    messageIds.forgetSlack(previous.channel, ts).catch((error) => logger.warn('Unable to save message IDs', error));
   };
 
   const correct = async (room: string, edited: SlackMessage, text: string) => {

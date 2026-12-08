@@ -30,21 +30,32 @@ const toPage = (channel: string, response: ListResponse): HistoryPage => {
   return { messages, ...(nextCursor ? { nextCursor } : {}) };
 };
 
+const isThreadNotFound = (error: unknown): boolean =>
+  (error as { data?: { error?: string } } | undefined)?.data?.error === 'thread_not_found';
+
 export const slackHistory = (client: ConversationsClient): SlackHistory => ({
   history: async (channel, oldest, cursor) =>
     toPage(
       channel,
       await client.conversations.history({ channel, oldest, limit: PAGE_SIZE, ...(cursor ? { cursor } : {}) }),
     ),
-  replies: async (channel, threadTs, oldest, cursor) =>
-    toPage(
-      channel,
-      await client.conversations.replies({
+  replies: async (channel, threadTs, oldest, cursor) => {
+    try {
+      return toPage(
         channel,
-        ts: threadTs,
-        oldest,
-        limit: PAGE_SIZE,
-        ...(cursor ? { cursor } : {}),
-      }),
-    ),
+        await client.conversations.replies({
+          channel,
+          ts: threadTs,
+          oldest,
+          limit: PAGE_SIZE,
+          ...(cursor ? { cursor } : {}),
+        }),
+      );
+    } catch (error) {
+      if (isThreadNotFound(error)) {
+        return { messages: [], gone: true };
+      }
+      throw error;
+    }
+  },
 });

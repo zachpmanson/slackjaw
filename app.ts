@@ -38,6 +38,7 @@ import commandListeners from './listeners/commands/index.js';
 import directMessageListeners from './listeners/direct-messages/index.js';
 import { directRelaysToSlack } from './listeners/direct-messages/relay-to-slack.js';
 import registerListeners from './listeners/index.js';
+import { relaySlackChange } from './listeners/messages/edits-to-xmpp.js';
 import {
   findOwnIdentity,
   findSender,
@@ -284,6 +285,7 @@ const userGroups = new UserGroups(listSlackUserGroups(app.client), app.logger);
       slack: slackHistory(app.client),
       archive: rooms.queryArchive,
       relaySlack: relaySlackMessage(relayContext, app.client, app.logger),
+      relaySlackChange: relaySlackChange(relayContext, app.client, app.logger),
       relayRoom,
       limits: config.catchUp,
       logger: app.logger,

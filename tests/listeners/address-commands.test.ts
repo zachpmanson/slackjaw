@@ -98,6 +98,7 @@ const setUp = (xmppPeople: Record<string, string> = {}, failPosting = false) => 
         recorded.push(message);
       },
       bySlack: () => undefined,
+      forgetSlack: async () => {},
     },
     own: { userId: 'U0SLACKJAW' },
     mentions: {
@@ -194,7 +195,14 @@ describe('address commands in a bridged channel', () => {
       },
     ]);
     assert.deepEqual(recorded, [
-      { room: ROOM, stanzaId: 'stanza-1', originId: recorded[0]?.originId, channel: BRIDGED, ts: '1700000000.000100' },
+      {
+        room: ROOM,
+        stanzaId: 'stanza-1',
+        originId: recorded[0]?.originId,
+        channel: BRIDGED,
+        ts: '1700000000.000100',
+        author: { user: 'U1' },
+      },
     ]);
     assert.match(recorded[0]?.originId ?? '', UUID);
     assert.deepEqual(responses, []);

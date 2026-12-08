@@ -5,16 +5,22 @@ import {
   archiveRange,
   CatchUp,
   type CatchUpDeps,
+  type CaughtUpChange,
   collectRoomMissed,
   collectSlackMissed,
+  findSlackChanges,
   type HistoryMessage,
   type HistoryPage,
   keepNewest,
+  MAX_ACTIVE_THREADS,
+  Pacer,
   type RoomArchive,
+  readSlackThread,
   type SlackHistory,
+  type ThreadRead,
 } from '../../bridge/catch-up.js';
 import type { ArchiveRequest } from '../../bridge/mam-stanzas.js';
-import { emptyMessageIdState, MessageIds } from '../../bridge/message-ids.js';
+import { emptyMessageIdState, MessageIds, type RelayedMessage } from '../../bridge/message-ids.js';
 import { emptyPositionState, type PositionState, Positions } from '../../bridge/positions.js';
 import type { RoomMessage, SlackMessage } from '../../bridge/relay.js';
 import type { ArchivedRoomMessage } from '../../bridge/xmpp-rooms.js';
@@ -23,6 +29,7 @@ const CHANNEL = 'C1';
 const ROOM = 'general@muc.example.org';
 const NOW = new Date('2026-12-01T12:00:00Z');
 const NOW_SECONDS = NOW.getTime() / 1000;
+const DAY_SECONDS = 24 * 3600;
 const silent = { info: () => {}, warn: () => {}, error: () => {} };
 
 const ts = (secondsAgo: number) => `${NOW_SECONDS - secondsAgo}.000100`;
@@ -154,6 +161,24 @@ describe('collectSlackMissed', () => {
     );
   });
 
+  it('adds the new replies of threads it was given, without reading them again', async () => {
+    const root = said(30, 'root', { thread_ts: ts(30), latest_reply: ts(10) });
+    const reply = said(10, 'reply', { thread_ts: ts(30) });
+    const { slack, calls } = fakeSlack([root], 10, { [ts(30)]: [reply] });
+    const given: ThreadRead = {
+      root: ts(30),
+      messages: [root, said(60, 'old', { thread_ts: ts(30) }), reply],
+      complete: true,
+      gone: false,
+    };
+    const { messages } = await collectSlackMissed(slack, CHANNEL, ts(50), 10, () => true, [given]);
+    assert.deepEqual(
+      messages.map((message) => message.text),
+      ['root', 'reply'],
+    );
+    assert.deepEqual(calls, [`history ${CHANNEL} ${ts(50)}`]);
+  });
+
   it('lists a reply also sent to the channel once', async () => {
     const root = said(50, 'root', { thread_ts: ts(50), latest_reply: ts(20) });
     const broadcast = said(20, 'both', { thread_ts: ts(50), subtype: 'thread_broadcast' });
@@ -163,6 +188,148 @@ describe('collectSlackMissed', () => {
       messages.map((message) => message.text),
       ['root', 'both'],
     );
+  });
+});
+
+describe('readSlackThread', () => {
+  it('reads every page of a thread, waiting its turn before each', async () => {
+    const turns: string[] = [];
+    const pages: HistoryPage[] = [
+      { messages: [said(30, 'root')], nextCursor: 'two' },
+      { messages: [said(20, 'reply')] },
+    ];
+    const slack: SlackHistory = {
+      history: async () => ({ messages: [] }),
+      replies: async (_channel, _root, _oldest, cursor) => {
+        turns.push(`read ${cursor ?? 'first'}`);
+        return pages[cursor ? 1 : 0];
+      },
+    };
+    const read = await readSlackThread(slack, CHANNEL, ts(30), ts(100), async () => {
+      turns.push('wait');
+    });
+    assert.deepEqual(turns, ['wait', 'read first', 'wait', 'read two']);
+    assert.deepEqual(read, {
+      root: ts(30),
+      messages: [said(30, 'root'), said(20, 'reply')],
+      complete: true,
+      gone: false,
+    });
+  });
+
+  it('says when it stopped before the end of a thread, or the thread is gone', async () => {
+    const endless: SlackHistory = {
+      history: async () => ({ messages: [] }),
+      replies: async () => ({ messages: [], nextCursor: 'more' }),
+    };
+    assert.equal((await readSlackThread(endless, CHANNEL, ts(30), ts(100))).complete, false);
+    const gone: SlackHistory = { ...endless, replies: async () => ({ messages: [], gone: true }) };
+    assert.deepEqual(await readSlackThread(gone, CHANNEL, ts(30), ts(100)), {
+      root: ts(30),
+      messages: [],
+      complete: true,
+      gone: true,
+    });
+  });
+});
+
+describe('findSlackChanges', () => {
+  const ROOT = ts(5000);
+  const relayed = (secondsAgo: number, extra: Partial<RelayedMessage> = {}): RelayedMessage => ({
+    room: ROOM,
+    stanzaId: `s${secondsAgo}`,
+    channel: CHANNEL,
+    ts: ts(secondsAgo),
+    ...(secondsAgo === 5000 ? {} : { threadTs: ROOT }),
+    author: { user: 'U1' },
+    ...extra,
+  });
+  const thread = (messages: HistoryMessage[], read: Partial<ThreadRead> = {}): ThreadRead => ({
+    root: ROOT,
+    messages,
+    complete: true,
+    gone: false,
+    ...read,
+  });
+  const since = ts(100);
+  const floor = ts(4000);
+
+  it('finds relayed messages edited since the position', () => {
+    const { edited } = findSlackChanges(
+      thread([
+        said(5000, 'root', { edited: { ts: ts(50) } }),
+        said(3000, 'edited while down', { edited: { ts: ts(60) } }),
+        said(2000, 'edited before', { edited: { ts: ts(200) } }),
+        said(1000, 'never relayed', { edited: { ts: ts(60) } }),
+      ]),
+      [relayed(5000), relayed(3000), relayed(2000)],
+      since,
+      floor,
+    );
+    assert.deepEqual(
+      edited.map((message) => message.text),
+      ['root', 'edited while down'],
+    );
+  });
+
+  it('finds relayed replies missing from a whole thread, and a root left as a tombstone', () => {
+    const { deleted } = findSlackChanges(
+      thread([said(5000, '', { subtype: 'tombstone' }), said(2000, 'still here')]),
+      [relayed(5000), relayed(3000), relayed(2000), relayed(4500), relayed(1000, { author: undefined })],
+      since,
+      floor,
+    );
+    assert.deepEqual(
+      deleted.map((message) => message.ts),
+      [ts(5000), ts(3000)],
+    );
+  });
+
+  it('only counts a missing reply as deleted when it read the whole thread', () => {
+    const { deleted } = findSlackChanges(
+      thread([said(5000, 'root')], { complete: false }),
+      [relayed(3000)],
+      since,
+      floor,
+    );
+    assert.deepEqual(deleted, []);
+  });
+
+  it('does not take a root older than the thread window for deleted', () => {
+    const { deleted } = findSlackChanges(thread([said(3000, 'reply')]), [relayed(5000), relayed(3000)], since, floor);
+    assert.deepEqual(deleted, []);
+  });
+
+  it('finds every relayed message of a thread Slack no longer has', () => {
+    const { deleted } = findSlackChanges(
+      thread([], { gone: true }),
+      [relayed(5000), relayed(3000), relayed(4500)],
+      since,
+      floor,
+    );
+    assert.equal(deleted.length, 3);
+  });
+});
+
+describe('Pacer', () => {
+  it('lets the first calls of a minute through, then waits until a minute after the oldest', async () => {
+    let clock = 0;
+    const waits: number[] = [];
+    const pacer = new Pacer(
+      2,
+      () => clock,
+      async (ms) => {
+        waits.push(ms);
+        clock += ms;
+      },
+    );
+    await pacer.next();
+    clock = 10_000;
+    await pacer.next();
+    await pacer.next();
+    assert.deepEqual(waits, [50_000]);
+    await pacer.next();
+    assert.deepEqual(waits, [50_000, 10_000]);
   });
 });
 
@@ -251,13 +418,17 @@ const setUp = ({
   roomMessages = [] as ArchivedRoomMessage[],
   maxMessages = 100,
   failSlack = false,
+  threadAgeMs = 7 * DAY_SECONDS * 1000,
+  replies = {} as Record<string, HistoryMessage[]>,
 } = {}) => {
   const relayed: Relayed[] = [];
+  const changes: CaughtUpChange[] = [];
   const logs: string[] = [];
+  const warnings: string[] = [];
   const messageIds = new MessageIds(emptyMessageIdState(), async () => {});
   const positions = new Positions(state, async () => {});
   const options = { failSlack };
-  const { slack } = fakeSlack(slackMessages, 10);
+  const { slack, calls } = fakeSlack(slackMessages, 10, replies);
   const { archive } = fakeArchive(roomMessages, 10);
   const deps: CatchUpDeps = {
     bridges: {
@@ -276,12 +447,20 @@ const setUp = ({
       }
       relayed.push({ side: 'slack', text: message.text ?? '', sentAt });
     },
+    relaySlackChange: async (change) => {
+      changes.push(change);
+    },
     relayRoom: async (message: RoomMessage, sentAt: Date) => {
       relayed.push({ side: 'room', text: message.body, sentAt });
     },
-    limits: { maxAgeMs: 24 * 3_600_000, maxMessages },
-    logger: { ...silent, info: (message: unknown) => logs.push(String(message)) },
+    limits: { maxAgeMs: 24 * 3_600_000, maxMessages, threadAgeMs },
+    logger: {
+      ...silent,
+      info: (message: unknown) => logs.push(String(message)),
+      warn: (message: unknown) => warnings.push(String(message)),
+    },
     now: () => NOW,
+    pacer: new Pacer(1000),
   };
   const catchUp = new CatchUp(deps);
   const liveSlack = (message: SlackMessage) =>
@@ -295,7 +474,20 @@ const setUp = ({
     catchUp.roomLive(message, async () => {
       relayed.push({ side: 'room', text: message.body });
     });
-  return { catchUp, relayed, positions, messageIds, state, logs, options, liveSlack, liveRoom };
+  return {
+    catchUp,
+    relayed,
+    changes,
+    calls,
+    positions,
+    messageIds,
+    state,
+    logs,
+    warnings,
+    options,
+    liveSlack,
+    liveRoom,
+  };
 };
 
 const known = (slackTs: string, stanzaId: string): PositionState => ({
@@ -480,6 +672,110 @@ describe('CatchUp', () => {
     catchUp.reconnected('slack');
     await settle();
     assert.deepEqual(relayed, []);
+  });
+
+  it('relays replies missed in a thread that was active before it went down', async () => {
+    const root = said(7200, 'root', { thread_ts: ts(7200) });
+    const { catchUp, relayed, messageIds, state } = setUp({
+      state: known(ts(100), 's0'),
+      slackMessages: [root],
+      replies: {
+        [ts(7200)]: [
+          said(3600, 'relayed reply', { thread_ts: ts(7200) }),
+          said(50, 'missed reply', { thread_ts: ts(7200) }),
+        ],
+      },
+    });
+    await messageIds.record({ room: ROOM, stanzaId: 'r1', channel: CHANNEL, ts: ts(3600), threadTs: ts(7200) });
+    catchUp.reconnected('slack');
+    await settle();
+    assert.deepEqual(
+      relayed.map((message) => message.text),
+      ['missed reply'],
+    );
+    assert.equal(state.bridges[CHANNEL].slackTs, ts(50));
+  });
+
+  it('relays edits and deletes in active threads made while it was down, once', async () => {
+    const thread = { thread_ts: ts(7200) };
+    const { catchUp, changes, messageIds, state, logs } = setUp({
+      state: known(ts(100), 's0'),
+      slackMessages: [said(7200, 'root', thread)],
+      replies: {
+        [ts(7200)]: [
+          said(3600, 'edited while down', { ...thread, edited: { ts: ts(60) } }),
+          said(1800, 'edited before', { ...thread, edited: { ts: ts(1000) } }),
+        ],
+      },
+    });
+    for (const [stanzaId, secondsAgo, extra] of [
+      ['r1', 3600, { author: { user: 'U1' } }],
+      ['r2', 3000, { author: { user: 'U2' } }],
+      ['r3', 1800, { author: { user: 'U1' } }],
+      ['x1', 2400, { sender: 'ann' }],
+    ] as const) {
+      await messageIds.record({
+        room: ROOM,
+        stanzaId,
+        channel: CHANNEL,
+        ts: ts(secondsAgo),
+        threadTs: ts(7200),
+        ...extra,
+      });
+    }
+    catchUp.reconnected('slack');
+    await settle();
+    const summary = (change: CaughtUpChange) =>
+      change.subtype === 'message_changed'
+        ? `edit ${change.message.text}`
+        : `delete ${change.deleted_ts} by ${change.previous_message.user}`;
+    assert.deepEqual(changes.map(summary), ['edit edited while down', `delete ${ts(3000)} by U2`]);
+    assert.equal(state.bridges[CHANNEL].slackTs, ts(60));
+    assert.deepEqual(logs, [`Caught up 2 Slack edits and deletes from ${CHANNEL} to ${ROOM}`]);
+    await messageIds.forgetSlack(CHANNEL, ts(3000));
+    changes.length = 0;
+    catchUp.reconnected('slack');
+    await settle();
+    assert.deepEqual(changes, []);
+  });
+
+  it('reads only the most recently active threads, and says which it skipped', async () => {
+    const { catchUp, calls, messageIds, warnings } = setUp({ state: known(ts(100), 's0') });
+    for (let n = 0; n < MAX_ACTIVE_THREADS + 2; n++) {
+      await messageIds.record({
+        room: ROOM,
+        stanzaId: `r${n}`,
+        channel: CHANNEL,
+        ts: ts(3000 - n),
+        threadTs: ts(9000 + n),
+      });
+    }
+    catchUp.reconnected('slack');
+    await settle();
+    assert.equal(calls.filter((call) => call.startsWith('replies')).length, MAX_ACTIVE_THREADS);
+    assert.ok(!calls.includes(`replies ${CHANNEL} ${ts(9000)}`));
+    assert.deepEqual(warnings, [
+      `Skipped catching up 2 less recently active threads in ${CHANNEL}: ${ts(9001)}, ${ts(9000)}`,
+    ]);
+  });
+
+  it('skips threads with nothing relayed within the thread window, and all threads when it is 0', async () => {
+    const quiet = setUp({ state: known(ts(100), 's0') });
+    await quiet.messageIds.record({
+      room: ROOM,
+      stanzaId: 'r1',
+      channel: CHANNEL,
+      ts: ts(8 * DAY_SECONDS),
+      threadTs: ts(9 * DAY_SECONDS),
+    });
+    quiet.catchUp.reconnected('slack');
+    await settle();
+    assert.deepEqual(quiet.calls, [`history ${CHANNEL} ${ts(100)}`]);
+    const off = setUp({ state: known(ts(100), 's0'), threadAgeMs: 0 });
+    await off.messageIds.record({ room: ROOM, stanzaId: 'r1', channel: CHANNEL, ts: ts(3600), threadTs: ts(7200) });
+    off.catchUp.reconnected('slack');
+    await settle();
+    assert.deepEqual(off.calls, [`history ${CHANNEL} ${ts(100)}`]);
   });
 
   it('ignores messages from channels and rooms without a bridge', async () => {

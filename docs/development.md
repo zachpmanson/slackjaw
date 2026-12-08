@@ -52,6 +52,6 @@
 
 ## Not done yet
 
-- Catching up reads replies only in threads whose root is in the history it reads. It does not catch up reactions, Slack edits and deletes, or room retractions.
+- Catching up does not catch up reactions, room retractions, or Slack edits and deletes outside recently active threads. It misses edits by apps that update their messages with `chat.update`, which leaves no `edited` time.
 - Direct messages from XMPP show the app icon, not the sender's avatar.
 - Formatting is read from a Slack message's mrkdwn text, not its rich text blocks, so text a person typed with formatting turned off can arrive styled.

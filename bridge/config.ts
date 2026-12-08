@@ -126,6 +126,7 @@ const readCount = (env: Env, name: string, fallback: number): number => {
 const readCatchUp = (env: Env): CatchUpLimits => ({
   maxAgeMs: readCount(env, 'SLACKJAW_CATCH_UP_HOURS', 24) * 3_600_000,
   maxMessages: Math.floor(readCount(env, 'SLACKJAW_CATCH_UP_MESSAGES', 100)),
+  threadAgeMs: readCount(env, 'SLACKJAW_CATCH_UP_THREAD_DAYS', 7) * 86_400_000,
 });
 
 const SWITCH_SPELLINGS: Record<string, boolean> = {
