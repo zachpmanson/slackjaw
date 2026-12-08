@@ -8,7 +8,7 @@ import type { CatchUp } from '../../bridge/catch-up.js';
 import type { UploadedFile } from '../../bridge/http-upload.js';
 import { delay } from '../../bridge/mam-stanzas.js';
 import { type MentionedGroup, type MentionedUser, slackMentionIds, slackToXmpp } from '../../bridge/mentions.js';
-import type { MessageIds } from '../../bridge/message-ids.js';
+import { type MessageIds, slackAuthorOf } from '../../bridge/message-ids.js';
 import { slackMessageText } from '../../bridge/message-text.js';
 import type { Puppets, SlackSender } from '../../bridge/puppets.js';
 import {
@@ -43,7 +43,7 @@ export type FileBridging = {
 export type RelayContext = {
   bridges: Pick<Bridges, 'roomFor'>;
   puppets: Puppets;
-  messageIds: Pick<MessageIds, 'record' | 'bySlack'>;
+  messageIds: Pick<MessageIds, 'record' | 'bySlack' | 'forgetSlack'>;
   own: OwnSlackIdentity;
   mentions: MentionContext;
   files: FileBridging;
@@ -284,6 +284,7 @@ export const relaySlackMessage = (
           channel: slackMessage.channel,
           ts: slackMessage.ts,
           ...(threadTs ? { threadTs } : {}),
+          author: slackAuthorOf(slackMessage),
         })
         .catch((error) => logger.warn('Unable to save message IDs', error));
     }

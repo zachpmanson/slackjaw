@@ -1,6 +1,6 @@
 import type { BridgeLogger, Bridges } from './bridges.js';
 import type { ArchiveRequest } from './mam-stanzas.js';
-import type { MessageIds } from './message-ids.js';
+import type { MessageIds, RelayedMessage } from './message-ids.js';
 import { isLaterTs, type Positions, type RoomPosition, slackTsAt, timeOfTs } from './positions.js';
 import { type OwnSlackIdentity, type RoomMessage, type SlackMessage, shouldRelaySlackMessage } from './relay.js';
 import type { ArchivedRoomMessage, ArchivePage } from './xmpp-rooms.js';
@@ -8,16 +8,19 @@ import type { ArchivedRoomMessage, ArchivePage } from './xmpp-rooms.js';
 export type CatchUpLimits = {
   maxAgeMs: number;
   maxMessages: number;
+  threadAgeMs: number;
 };
 
 export type HistoryMessage = SlackMessage & {
   ts: string;
   latest_reply?: string;
+  edited?: { ts?: string };
 };
 
 export type HistoryPage = {
   messages: HistoryMessage[];
   nextCursor?: string;
+  gone?: boolean;
 };
 
 export type SlackHistory = {
@@ -27,16 +30,40 @@ export type SlackHistory = {
 
 export type RoomArchive = (room: string, request: ArchiveRequest) => Promise<ArchivePage>;
 
+export type CaughtUpChange =
+  | { channel: string; subtype: 'message_changed'; message: HistoryMessage }
+  | {
+      channel: string;
+      subtype: 'message_deleted';
+      deleted_ts: string;
+      previous_message: Pick<SlackMessage, 'ts' | 'user' | 'bot_id' | 'username'>;
+    };
+
 export type Missed<T> = {
   messages: T[];
   dropped: number;
+};
+
+export type ThreadRead = {
+  root: string;
+  messages: HistoryMessage[];
+  complete: boolean;
+  gone: boolean;
+};
+
+export type SlackChanges = {
+  edited: HistoryMessage[];
+  deleted: RelayedMessage[];
 };
 
 export type Side = 'slack' | 'room';
 
 export const PAGE_LIMIT = 20;
 export const ARCHIVE_PAGE_SIZE = 100;
+export const MAX_ACTIVE_THREADS = 50;
+export const THREAD_READS_PER_MINUTE = 50;
 const RECENT_KEYS = 5000;
+const MINUTE_MS = 60_000;
 
 export const keepNewest = <T>(messages: T[], wanted: (message: T) => boolean, max: number): Missed<T> => {
   let count = 0;
@@ -58,12 +85,84 @@ const byTs = (a: HistoryMessage, b: HistoryMessage) => (isLaterTs(a.ts, b.ts) ? 
 const hasNewReplies = (message: HistoryMessage, oldest: string) =>
   message.thread_ts === message.ts && !!message.latest_reply && isLaterTs(message.latest_reply, oldest);
 
+const later = (a: string | undefined, b: string): string => (a && !isLaterTs(b, a) ? a : b);
+
+export class Pacer {
+  private readonly recent: number[] = [];
+
+  constructor(
+    private readonly perMinute: number,
+    private readonly clock: () => number = Date.now,
+    private readonly wait: (ms: number) => Promise<void> = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  ) {}
+
+  async next(): Promise<void> {
+    while (this.recent.length >= this.perMinute) {
+      const due = this.recent[0] + MINUTE_MS - this.clock();
+      if (due <= 0) {
+        this.recent.shift();
+      } else {
+        await this.wait(due);
+      }
+    }
+    this.recent.push(this.clock());
+  }
+}
+
+export const readSlackThread = async (
+  slack: SlackHistory,
+  channel: string,
+  root: string,
+  oldest: string,
+  pace: () => Promise<void> = async () => {},
+): Promise<ThreadRead> => {
+  const messages: HistoryMessage[] = [];
+  let gone = false;
+  let cursor: string | undefined;
+  let pages = 0;
+  do {
+    await pace();
+    const page = await slack.replies(channel, root, oldest, cursor);
+    messages.push(...page.messages.map((message) => ({ ...message, channel })));
+    gone ||= !!page.gone;
+    cursor = page.nextCursor;
+    pages++;
+  } while (cursor && pages < PAGE_LIMIT);
+  return { root, messages, complete: !cursor, gone };
+};
+
+const isTombstone = (message: HistoryMessage) => message.subtype === 'tombstone';
+
+export const findSlackChanges = (
+  thread: ThreadRead,
+  relayed: RelayedMessage[],
+  since: string,
+  floor: string,
+): SlackChanges => {
+  const bySlackTs = new Map(relayed.map((message) => [message.ts, message]));
+  const current = new Map(thread.messages.map((message) => [message.ts, message]));
+  const edited = thread.messages.filter(
+    (message) =>
+      !isTombstone(message) && bySlackTs.has(message.ts) && !!message.edited?.ts && isLaterTs(message.edited.ts, since),
+  );
+  const isDeleted = (message: RelayedMessage) => {
+    const now = current.get(message.ts);
+    if (thread.gone || (now && isTombstone(now))) {
+      return true;
+    }
+    return !now && thread.complete && message.ts !== thread.root && isLaterTs(message.ts, floor);
+  };
+  const deleted = relayed.filter((message) => !!message.author && isDeleted(message));
+  return { edited, deleted };
+};
+
 export const collectSlackMissed = async (
   slack: SlackHistory,
   channel: string,
   oldest: string,
   max: number,
   wanted: (message: HistoryMessage) => boolean,
+  threads: ThreadRead[] = [],
 ): Promise<Missed<HistoryMessage>> => {
   const found = new Map<string, HistoryMessage>();
   const add = (message: HistoryMessage) => {
@@ -80,15 +179,14 @@ export const collectSlackMissed = async (
     pages++;
   } while (cursor && pages < PAGE_LIMIT && [...found.values()].filter(wanted).length <= max);
 
-  for (const root of [...found.values()].filter((message) => hasNewReplies(message, oldest))) {
-    let replyCursor: string | undefined;
-    let replyPages = 0;
-    do {
-      const page = await slack.replies(channel, root.ts, oldest, replyCursor);
-      page.messages.filter((reply) => reply.ts !== root.ts).forEach(add);
-      replyCursor = page.nextCursor;
-      replyPages++;
-    } while (replyCursor && replyPages < PAGE_LIMIT);
+  const reads = [...threads];
+  const read = new Set(threads.map((thread) => thread.root));
+  const newThreads = [...found.values()].filter((message) => hasNewReplies(message, oldest) && !read.has(message.ts));
+  for (const root of newThreads) {
+    reads.push(await readSlackThread(slack, channel, root.ts, oldest));
+  }
+  for (const thread of reads) {
+    thread.messages.filter((reply) => reply.ts !== thread.root).forEach(add);
   }
 
   return keepNewest([...found.values()].sort(byTs), wanted, max);
@@ -140,15 +238,17 @@ class RecentKeys {
 export type CatchUpDeps = {
   bridges: Pick<Bridges, 'activeChannels' | 'roomFor' | 'channelFor'>;
   positions: Positions;
-  messageIds: Pick<MessageIds, 'bySlack' | 'byStanzaId'>;
+  messageIds: Pick<MessageIds, 'bySlack' | 'byStanzaId' | 'activeThreads' | 'inThread'>;
   own: OwnSlackIdentity;
   slack: SlackHistory;
   archive: RoomArchive;
   relaySlack: (message: SlackMessage, sentAt: Date) => Promise<void>;
+  relaySlackChange: (change: CaughtUpChange) => Promise<void>;
   relayRoom: (message: RoomMessage, sentAt: Date) => Promise<void>;
   limits: CatchUpLimits;
   logger: BridgeLogger;
   now?: () => Date;
+  pacer?: Pacer;
 };
 
 type Pending = { sides: Set<Side>; ready: Promise<void>[] };
@@ -159,9 +259,11 @@ export class CatchUp {
   private readonly behind = new Set<string>();
   private readonly relayed = new RecentKeys(RECENT_KEYS);
   private readonly now: () => Date;
+  private readonly pacer: Pacer;
 
   constructor(private readonly deps: CatchUpDeps) {
     this.now = deps.now ?? (() => new Date());
+    this.pacer = deps.pacer ?? new Pacer(THREAD_READS_PER_MINUTE);
   }
 
   slackLive(message: SlackMessage, relay: () => Promise<void>): Promise<void> {
@@ -249,6 +351,9 @@ export class CatchUp {
     }
     const floor = slackTsAt(new Date(now.getTime() - this.deps.limits.maxAgeMs));
     const oldest = isLaterTs(floor, position) ? floor : position;
+    const threadFloor = slackTsAt(new Date(now.getTime() - this.deps.limits.threadAgeMs));
+    const threads = await this.readActiveThreads(channel, room, threadFloor);
+    const lastEdit = await this.catchUpChanges(channel, room, threads, oldest, threadFloor);
     const wanted = (message: HistoryMessage) =>
       shouldRelaySlackMessage(message, this.deps.own) && !this.knownSlack(message.channel, message.ts);
     const { messages, dropped } = await collectSlackMissed(
@@ -257,6 +362,7 @@ export class CatchUp {
       oldest,
       this.deps.limits.maxMessages,
       wanted,
+      threads,
     );
     if (dropped > 0) {
       this.deps.logger.warn(
@@ -275,6 +381,60 @@ export class CatchUp {
     if (count > 0) {
       this.deps.logger.info(`Caught up ${count} Slack messages from ${channel} to ${room}`);
     }
+    if (lastEdit) {
+      this.save(this.deps.positions.advanceSlack(channel, room, lastEdit));
+    }
+  }
+
+  private async readActiveThreads(channel: string, room: string, floor: string): Promise<ThreadRead[]> {
+    if (this.deps.limits.threadAgeMs <= 0) {
+      return [];
+    }
+    const active = this.deps.messageIds.activeThreads(room, channel, floor);
+    const skipped = active.slice(MAX_ACTIVE_THREADS);
+    if (skipped.length > 0) {
+      this.deps.logger.warn(
+        `Skipped catching up ${skipped.length} less recently active threads in ${channel}: ${skipped.join(', ')}`,
+      );
+    }
+    const reads: ThreadRead[] = [];
+    for (const root of active.slice(0, MAX_ACTIVE_THREADS)) {
+      reads.push(await readSlackThread(this.deps.slack, channel, root, floor, () => this.pacer.next()));
+    }
+    return reads;
+  }
+
+  private async catchUpChanges(
+    channel: string,
+    room: string,
+    threads: ThreadRead[],
+    since: string,
+    floor: string,
+  ): Promise<string | undefined> {
+    let lastEdit: string | undefined;
+    let count = 0;
+    for (const thread of threads) {
+      const relayed = this.deps.messageIds.inThread(room, channel, thread.root).filter((message) => !message.sender);
+      const { edited, deleted } = findSlackChanges(thread, relayed, since, floor);
+      for (const message of edited) {
+        await this.deps.relaySlackChange({ channel, subtype: 'message_changed', message });
+        lastEdit = later(lastEdit, message.edited?.ts ?? message.ts);
+        count++;
+      }
+      for (const { ts, author } of deleted) {
+        await this.deps.relaySlackChange({
+          channel,
+          subtype: 'message_deleted',
+          deleted_ts: ts,
+          previous_message: { ts, user: author?.user, bot_id: author?.botId, username: author?.username },
+        });
+        count++;
+      }
+    }
+    if (count > 0) {
+      this.deps.logger.info(`Caught up ${count} Slack edits and deletes from ${channel} to ${room}`);
+    }
+    return lastEdit;
   }
 
   private async catchUpRoom(channel: string, room: string): Promise<void> {

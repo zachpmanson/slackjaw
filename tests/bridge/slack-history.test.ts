@@ -33,4 +33,20 @@ describe('slackHistory', () => {
       ['replies', { channel: 'C1', ts: '2.000000', oldest: '1.000000', limit: 200, cursor: 'c2' }],
     ]);
   });
+
+  it('reads a thread Slack no longer has as gone, and passes on other errors', async () => {
+    const failing = (error: string): ConversationsClient => ({
+      conversations: {
+        history: async () => ({}),
+        replies: async () => {
+          throw Object.assign(new Error(`An API error occurred: ${error}`), { data: { ok: false, error } });
+        },
+      },
+    });
+    assert.deepEqual(await slackHistory(failing('thread_not_found')).replies('C1', '2.000000', '1.000000'), {
+      messages: [],
+      gone: true,
+    });
+    await assert.rejects(slackHistory(failing('ratelimited')).replies('C1', '2.000000', '1.000000'), /ratelimited/);
+  });
 });

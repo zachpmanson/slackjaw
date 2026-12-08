@@ -184,6 +184,13 @@ describe('relaySlackChange', () => {
     assert.equal(retract?.attrs.id, 's1');
   });
 
+  it('forgets a retracted message, so a later catch-up does not retract it again', async () => {
+    const { relay, context } = await setUp();
+    await relay(deletion('1.1', { user: 'U1', text: 'oops' }));
+    assert.equal(context.messageIds.bySlack(CHANNEL, '1.1'), undefined);
+    assert.equal(context.messageIds.bySlack(CHANNEL, '3.3')?.stanzaId, 's3');
+  });
+
   it('retracts a deleted file-only message too', async () => {
     const { spoken, relay } = await setUp();
     await relay(deletion('3.3', { user: 'U1', files: [{ id: 'F1' }] }));

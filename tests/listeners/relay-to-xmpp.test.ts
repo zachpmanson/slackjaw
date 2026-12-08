@@ -71,6 +71,7 @@ const relay = async (message: object, client = fakeClient(), stanzaId?: string, 
       recorded.push(relayed);
     },
     bySlack: () => undefined,
+    forgetSlack: async () => {},
   };
   await relayToXmpp({
     bridges,
@@ -189,7 +190,14 @@ describe('relayToXmpp', () => {
     const recorded: RelayedMessage[] = [];
     await relay({ user: 'U1', text: 'hi', ts: '1700000000.000200' }, fakeClient(), 'room-1', recorded);
     assert.deepEqual(recorded, [
-      { room: ROOM, stanzaId: 'room-1', originId: recorded[0]?.originId, channel: CHANNEL, ts: '1700000000.000200' },
+      {
+        room: ROOM,
+        stanzaId: 'room-1',
+        originId: recorded[0]?.originId,
+        channel: CHANNEL,
+        ts: '1700000000.000200',
+        author: { user: 'U1' },
+      },
     ]);
     assert.match(recorded[0]?.originId ?? '', UUID);
   });
@@ -232,7 +240,9 @@ describe('relayToXmpp', () => {
       recorded,
     );
     assert.equal(spoken[0]?.body, 'film.mov (4.0 KB, too large to bridge)');
-    assert.deepEqual(recorded, [{ room: ROOM, stanzaId: 'room-3', channel: CHANNEL, ts: '1700000000.000500' }]);
+    assert.deepEqual(recorded, [
+      { room: ROOM, stanzaId: 'room-3', channel: CHANNEL, ts: '1700000000.000500', author: { user: 'U1' } },
+    ]);
   });
 });
 
@@ -300,7 +310,7 @@ const relayMention = async (text: string, user = 'U1') => {
   const handler = relayToXmpp({
     bridges,
     puppets,
-    messageIds: { record: async () => {}, bySlack: () => undefined },
+    messageIds: { record: async () => {}, bySlack: () => undefined, forgetSlack: async () => {} },
     own: { userId: 'U0SLACKJAW' },
     files: noFiles,
     componentDomain: 'user.example.org',
@@ -384,6 +394,7 @@ const relayThreaded = (stanzaId: string | undefined, known: RelayedMessage[] = [
         recorded.push(message);
       },
       bySlack: (channel, ts) => [...known, ...recorded].find((pair) => pair.channel === channel && pair.ts === ts),
+      forgetSlack: async () => {},
     },
     own: { userId: 'U0SLACKJAW' },
     mentions: noMentionContext,
@@ -421,6 +432,7 @@ describe('relayToXmpp threads', () => {
         originId: recorded[0]?.originId,
         channel: 'C1',
         ts: '1700000000.000200',
+        author: { user: 'U1' },
       },
     ]);
     assert.match(recorded[0]?.originId ?? '', UUID);
@@ -581,7 +593,7 @@ describe('relaySlackMessage', () => {
       {
         bridges: { roomFor: () => THREAD_ROOM },
         puppets,
-        messageIds: { record: async () => {}, bySlack: () => undefined },
+        messageIds: { record: async () => {}, bySlack: () => undefined, forgetSlack: async () => {} },
         own: { userId: 'U0SLACKJAW' },
         mentions: noMentionContext,
         files: noFiles,
@@ -631,7 +643,7 @@ describe('relaySlackMessage with files', () => {
       {
         bridges: { roomFor: () => THREAD_ROOM },
         puppets,
-        messageIds: { record: async () => {}, bySlack: () => undefined },
+        messageIds: { record: async () => {}, bySlack: () => undefined, forgetSlack: async () => {} },
         own: { userId: 'U0SLACKJAW' },
         mentions: noMentionContext,
         files: noFiles,
