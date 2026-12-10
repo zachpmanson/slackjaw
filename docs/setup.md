@@ -157,4 +157,7 @@ slack run      # development, with the Slack CLI
 pnpm build && pnpm start
 pnpm test      # build, lint, tests
 nix build      # the package, as naboo runs it
+docker build -t slackjaw .   # the image, as slack-relay runs it
 ```
+
+The image runs as the `node` user and keeps its state in `/var/lib/slackjaw`. Give it the configuration as environment variables, and the component password in `XMPP_COMPONENT_PASSWORD`.
